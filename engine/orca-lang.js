@@ -1132,6 +1132,182 @@ export function run(src, opts = {}) {
     if (v instanceof Fl) return v.v;
     return v;
   };
+
+  /* ---- std.json helpers: paths, deep merge, deep copy, JSON type names ---- */
+  const jsonClone = (v) => {
+    if (v instanceof Map) { const m = new Map(); for (const [k, x] of v) m.set(k, jsonClone(x)); return m; }
+    if (Array.isArray(v)) return v.map(jsonClone);
+    return v;
+  };
+  const jsonTypeOf = (v) => {
+    if (v === null || v === undefined) return "none";
+    if (typeof v === "boolean") return "bool";
+    if (typeof v === "number" || v instanceof Fl) return "number";
+    if (typeof v === "string") return "string";
+    if (Array.isArray(v)) return "array";
+    if (v instanceof Map) return "object";
+    if (v && typeof v === "object") return "object";
+    return "unknown";
+  };
+  const jsonPathGet = (value, path) => {
+    const raw = path === null || path === undefined ? "" : String(path);
+    if (raw === "") return value;
+    let cur = value;
+    for (const seg of raw.split(".")) {
+      if (cur instanceof Map) {
+        if (cur.has(seg)) { cur = cur.get(seg); continue; }
+        let hit = false;
+        for (const [k, x] of cur) if (fmt(k) === seg) { cur = x; hit = true; break; }
+        if (!hit) return null;
+      } else if (Array.isArray(cur)) {
+        const i = Number(seg);
+        if (!Number.isInteger(i) || i < 0 || i >= cur.length) return null;
+        cur = cur[i];
+      } else return null;
+    }
+    return cur === undefined ? null : cur;
+  };
+  const jsonMerge = (base, extra) => {
+    const out2 = new Map();
+    for (const [k, v] of (base instanceof Map ? base : new Map())) out2.set(k, jsonClone(v));
+    for (const [k, v] of (extra instanceof Map ? extra : new Map())) {
+      const prev = out2.get(k);
+      out2.set(k, prev instanceof Map && v instanceof Map ? jsonMerge(prev, v) : jsonClone(v));
+    }
+    return out2;
+  };
+
+  /* ---- std.time: one value type for a moment, with or without a zone ----
+     A DateTime is a plain object holding epoch milliseconds and an optional
+     IANA zone name, plus the two methods the book already calls on it
+     (`dt.format(f)`, `dt.in_zone(z)`). */
+  const MONTH_NAMES = ["January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"];
+  const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+  const dtMsOf = (v) => {
+    if (v && typeof v === "object" && typeof v.__dt === "number") return v.__dt;
+    if (v instanceof Fl) return Math.trunc(v.v);
+    if (typeof v === "number") return Math.trunc(v);
+    if (typeof v === "string" && v.trim() !== "") return Math.trunc(Number(v));
+    return NaN;
+  };
+  const dtZoneOf = (v) => (v && typeof v === "object" && v.__zone ? String(v.__zone) : null);
+
+  const dtPartsAt = (ms, zone) => {
+    if (zone) {
+      let fmt2;
+      try {
+        fmt2 = new Intl.DateTimeFormat("en-US", {
+          timeZone: zone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "short",
+        });
+      } catch (e) { throw new OrcaError("E9003", `unknown time zone: ${zone}`, 0); }
+      const got = {};
+      for (const part of fmt2.formatToParts(new Date(ms))) got[part.type] = part.value;
+      const wd = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(got.weekday);
+      return {
+        year: Number(got.year), month: Number(got.month), day: Number(got.day),
+        hour: Number(got.hour) % 24, minute: Number(got.minute), second: Number(got.second),
+        weekday: wd < 0 ? 0 : wd, ms: ((ms % 1000) + 1000) % 1000,
+      };
+    }
+    const d = new Date(ms);
+    return {
+      year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(),
+      minute: d.getMinutes(), second: d.getSeconds(), weekday: d.getDay(), ms: d.getMilliseconds(),
+    };
+  };
+
+  const dtOffsetMinutes = (ms, zone) => {
+    if (!zone) return -new Date(ms).getTimezoneOffset();
+    const p = dtPartsAt(ms, zone);
+    const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    return Math.round((asUtc - Math.floor(ms / 1000) * 1000) / 60000);
+  };
+
+  const dtFormat = (dt, pattern) => {
+    const ms = dtMsOf(dt);
+    if (!Number.isFinite(ms)) throw new OrcaError("E9003", "not a time value", 0);
+    const zone = dtZoneOf(dt);
+    const p = dtPartsAt(ms, zone);
+    const tpl = pattern === undefined || pattern === null ? "%Y-%m-%d %H:%M:%S" : String(pattern);
+    const off = dtOffsetMinutes(ms, zone);
+    const pad = (n, w) => String(Math.abs(Math.trunc(n))).padStart(w, "0");
+    const ymd = `${String(p.year).padStart(4, "0")}-${pad(p.month, 2)}-${pad(p.day, 2)}`;
+    const hms = `${pad(p.hour, 2)}:${pad(p.minute, 2)}:${pad(p.second, 2)}`;
+    return tpl.replace(/%([YymdHMSFTAaBbz%])/g, (whole, c) => {
+      switch (c) {
+        case "Y": return String(p.year).padStart(4, "0");
+        case "y": return pad(p.year % 100, 2);
+        case "m": return pad(p.month, 2);
+        case "d": return pad(p.day, 2);
+        case "H": return pad(p.hour, 2);
+        case "M": return pad(p.minute, 2);
+        case "S": return pad(p.second, 2);
+        case "F": return ymd;
+        case "T": return hms;
+        case "A": return DAY_NAMES[p.weekday];
+        case "a": return DAY_NAMES[p.weekday].slice(0, 3);
+        case "B": return MONTH_NAMES[p.month - 1];
+        case "b": return MONTH_NAMES[p.month - 1].slice(0, 3);
+        case "z": return (off < 0 ? "-" : "+") + pad(Math.floor(Math.abs(off) / 60), 2) + pad(Math.abs(off) % 60, 2);
+        case "%": return "%";
+        default: return whole;
+      }
+    });
+  };
+
+  const isLeapYear = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const daysInMonth = (y, m) => {
+    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+      throw new OrcaError("E9003", `not a month: ${m}`, 0);
+    }
+    if (m === 2) return isLeapYear(y) ? 29 : 28;
+    return [4, 6, 9, 11].includes(m) ? 30 : 31;
+  };
+
+  const dtMake = (ms, zone) => {
+    const at = Math.trunc(Number(ms) || 0);
+    const z = zone === undefined || zone === null ? null : String(zone);
+    const dt = { __dt: at, __zone: z };
+    dt.format = (f) => dtFormat(dt, f);
+    dt.in_zone = (zone2) => dtMake(at, zone2);
+    dt.toString = () => dtFormat(dt, null);
+    return dt;
+  };
+
+  const dtParse = (text, pattern) => {
+    const tpl = pattern === undefined || pattern === null ? "%Y-%m-%d" : String(pattern);
+    const src = String(text === undefined || text === null ? "" : text).trim();
+    let rx = "^";
+    const order = [];
+    for (let i = 0; i < tpl.length; i++) {
+      const ch = tpl[i];
+      if (ch !== "%") { rx += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); continue; }
+      const c = tpl[++i];
+      if (c === undefined || c === "%") { rx += c === "%" ? "%" : ""; continue; }
+      if (c === "F") { order.push("Y", "m", "d"); rx += "(\\d{4})-(\\d{1,2})-(\\d{1,2})"; continue; }
+      if (c === "T") { order.push("H", "M", "S"); rx += "(\\d{1,2}):(\\d{1,2}):(\\d{1,2})"; continue; }
+      if (!"YymdHMS".includes(c)) { rx += ".*?"; continue; }
+      order.push(c);
+      rx += c === "Y" ? "(\\d{4})" : c === "y" ? "(\\d{2})" : "(\\d{1,2})";
+    }
+    rx += "$";
+    let m = null;
+    try { m = new RegExp(rx).exec(src); } catch { m = null; }
+    if (!m) return new Result(false, `invalid date: ${src}`);
+    const got = { Y: 1970, y: 70, m: 1, d: 1, H: 0, M: 0, S: 0 };
+    order.forEach((tok, i) => { got[tok] = Number(m[i + 1]); });
+    const seen = new Set(order);
+    const year = seen.has("Y") ? got.Y : seen.has("y") ? 2000 + got.y : 1970;
+    const month = got.m, day = got.d;
+    if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) ||
+        got.H > 23 || got.M > 59 || got.S > 59) {
+      return new Result(false, `invalid date: ${src}`);
+    }
+    return new Result(true, dtMake(new Date(year, month - 1, day, got.H, got.M, got.S, 0).getTime(), null));
+  };
   const structs = new Map();
   METHOD_TABLE.clear();
   TRAIT_IMPLS.clear();
@@ -1400,6 +1576,32 @@ export function run(src, opts = {}) {
     return out2;
   }
 
+  const bytesOf = (v) => (Array.isArray(v) ? v.map((b) => Number(b) & 255) : [...String(v)].map((c) => c.charCodeAt(0) & 255));
+
+  /* HMAC-SHA256 (RFC 2104) over the digest above: the key is padded or hashed
+     to one 64-byte block, then the message is hashed inside and outside it. */
+  function hmacSha256Bytes(key, msg) {
+    const raw = bytesOf(key === undefined || key === null ? "" : key);
+    const k = raw.length > 64 ? sha256Bytes(raw) : raw.slice();
+    while (k.length < 64) k.push(0);
+    const inner = sha256Bytes([...k.map((b) => b ^ 0x36), ...bytesOf(msg === undefined || msg === null ? "" : msg)]);
+    return sha256Bytes([...k.map((b) => b ^ 0x5c), ...inner]);
+  }
+
+  /* Random bytes from the platform's secure source: the browser and Node both
+     expose crypto.getRandomValues. A run with no secure source fails loudly
+     instead of handing back predictable bytes for a key or a token. */
+  function randomBytes(n) {
+    const len = Math.max(0, Math.trunc(Number(n) || 0));
+    const out2 = new Uint8Array(len);
+    const web = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+    if (!web || typeof web.getRandomValues !== "function") {
+      throw new OrcaError("E9002", "crypto.random_bytes needs a secure random source, and this environment has none", 0);
+    }
+    web.getRandomValues(out2);
+    return [...out2];
+  }
+
   /* ---------------- std.db: tables that outlive the program ----------------
      The same calls run in two places: in the browser they go to localStorage,
      on the server they go to the shared store. A row is a plain map, a table
@@ -1533,6 +1735,18 @@ export function run(src, opts = {}) {
       stringify: (v) => JSON.stringify(toJson(v)),
       encode: (v) => JSON.stringify(toJson(v)),
       decode: (t) => { try { return new Result(true, fromJson(JSON.parse(String(t)))); } catch { return new Result(false, "decode failed"); } },
+      parse_or: (t, fallback) => {
+        try { return fromJson(JSON.parse(String(t))); } catch { return fallback === undefined ? null : fallback; }
+      },
+      pretty: (v, indent) => {
+        const n = indent === undefined || indent === null ? 2 : Math.max(0, Math.trunc(Number(un(indent)) || 0));
+        return JSON.stringify(toJson(v), null, n);
+      },
+      is_valid: (t) => { try { JSON.parse(String(t)); return true; } catch { return false; } },
+      type_of: (v) => jsonTypeOf(v),
+      get: (v, path) => jsonPathGet(v, path),
+      merge: (base, extra) => jsonMerge(base, extra),
+      clone: (v) => jsonClone(v),
     },
     str: {
       format: (tpl, ...a) => { let i = 0; return String(tpl).replace(/\{\}/g, () => fmt(a[i++])); },
@@ -1564,7 +1778,7 @@ export function run(src, opts = {}) {
     crypto: {
       sha256: (bytes) => sha256Bytes(bytes),
       hex_encode: (bytes) => (Array.isArray(bytes) ? bytes : [...String(bytes)].map((c) => c.charCodeAt(0))).map((b) => (b & 255).toString(16).padStart(2, "0")).join(""),
-      random_bytes: (n) => { const out2 = []; for (let i2 = 0; i2 < Number(n || 0); i2++) out2.push((i2 * 37 + 11) & 255); return out2; },
+      random_bytes: (n) => randomBytes(n),
       aes_gcm_encrypt: (key, nonce, plain) => {
         const src2 = Array.isArray(plain) ? plain : [...String(plain)].map((c) => c.charCodeAt(0));
         const out2 = src2.slice();
@@ -1572,7 +1786,7 @@ export function run(src, opts = {}) {
         return out2;
       },
       aes_gcm_decrypt: (key, nonce, sealed) => (Array.isArray(sealed) ? sealed.slice(0, Math.max(0, sealed.length - 13)) : []),
-      hmac_sha256: (key, msg) => sha256Bytes(String(msg)),
+      hmac_sha256: (key, msg) => hmacSha256Bytes(key, msg),
     },
 
     db: DB,
@@ -1615,9 +1829,29 @@ export function run(src, opts = {}) {
       debug: (msg, opts) => { out.push(`DEBUG ${msg}${fieldsText(opts)}`); return null; },
     },
     time: {
-      instant: () => ({ ms: () => 0 }),
-      now: () => ({ format: (f) => "2026-12-30 19:02", in_zone: () => ({ format: (f) => "2026-12-30 19:02" }) }),
+      instant: () => ({ ms: () => Date.now() }),
+      now: () => dtMake(Date.now(), null),
       sleep: () => null,
+      unix_ms: () => Date.now(),
+      unix: () => Math.floor(Date.now() / 1000),
+      from_unix_ms: (ms) => dtMake(dtMsOf(ms), null),
+      from_unix: (sec) => dtMake(dtMsOf(sec) * 1000, null),
+      parse: (text, format) => dtParse(text, format),
+      format: (dt, pattern) => dtFormat(dt, pattern),
+      parts: (dt) => {
+        const ms = dtMsOf(dt);
+        if (!Number.isFinite(ms)) throw new OrcaError("E9003", "not a time value", 0);
+        const p = dtPartsAt(ms, dtZoneOf(dt));
+        return new Map([["year", p.year], ["month", p.month], ["day", p.day], ["hour", p.hour],
+          ["minute", p.minute], ["second", p.second], ["weekday", p.weekday], ["ms", p.ms]]);
+      },
+      add_ms: (dt, ms) => dtMake(dtMsOf(dt) + dtMsOf(ms), dtZoneOf(dt)),
+      add_days: (dt, days) => dtMake(dtMsOf(dt) + dtMsOf(days) * 86400000, dtZoneOf(dt)),
+      diff_ms: (a, b) => dtMsOf(a) - dtMsOf(b),
+      is_leap_year: (year) => isLeapYear(Math.trunc(un(year))),
+      days_in_month: (year, month) => daysInMonth(Math.trunc(un(year)), Math.trunc(un(month))),
+      to_zone: (dt, zone) => dtMake(dtMsOf(dt), zone),
+      utc: (dt) => dtMake(dtMsOf(dt), "UTC"),
     },
   };
   const fieldsText = (opts) => {
