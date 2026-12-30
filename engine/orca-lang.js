@@ -1132,6 +1132,50 @@ export function run(src, opts = {}) {
     if (v instanceof Fl) return v.v;
     return v;
   };
+
+  /* ---- std.json helpers: paths, deep merge, deep copy, JSON type names ---- */
+  const jsonClone = (v) => {
+    if (v instanceof Map) { const m = new Map(); for (const [k, x] of v) m.set(k, jsonClone(x)); return m; }
+    if (Array.isArray(v)) return v.map(jsonClone);
+    return v;
+  };
+  const jsonTypeOf = (v) => {
+    if (v === null || v === undefined) return "none";
+    if (typeof v === "boolean") return "bool";
+    if (typeof v === "number" || v instanceof Fl) return "number";
+    if (typeof v === "string") return "string";
+    if (Array.isArray(v)) return "array";
+    if (v instanceof Map) return "object";
+    if (v && typeof v === "object") return "object";
+    return "unknown";
+  };
+  const jsonPathGet = (value, path) => {
+    const raw = path === null || path === undefined ? "" : String(path);
+    if (raw === "") return value;
+    let cur = value;
+    for (const seg of raw.split(".")) {
+      if (cur instanceof Map) {
+        if (cur.has(seg)) { cur = cur.get(seg); continue; }
+        let hit = false;
+        for (const [k, x] of cur) if (fmt(k) === seg) { cur = x; hit = true; break; }
+        if (!hit) return null;
+      } else if (Array.isArray(cur)) {
+        const i = Number(seg);
+        if (!Number.isInteger(i) || i < 0 || i >= cur.length) return null;
+        cur = cur[i];
+      } else return null;
+    }
+    return cur === undefined ? null : cur;
+  };
+  const jsonMerge = (base, extra) => {
+    const out2 = new Map();
+    for (const [k, v] of (base instanceof Map ? base : new Map())) out2.set(k, jsonClone(v));
+    for (const [k, v] of (extra instanceof Map ? extra : new Map())) {
+      const prev = out2.get(k);
+      out2.set(k, prev instanceof Map && v instanceof Map ? jsonMerge(prev, v) : jsonClone(v));
+    }
+    return out2;
+  };
   const structs = new Map();
   METHOD_TABLE.clear();
   TRAIT_IMPLS.clear();
@@ -1400,6 +1444,32 @@ export function run(src, opts = {}) {
     return out2;
   }
 
+  const bytesOf = (v) => (Array.isArray(v) ? v.map((b) => Number(b) & 255) : [...String(v)].map((c) => c.charCodeAt(0) & 255));
+
+  /* HMAC-SHA256 (RFC 2104) over the digest above: the key is padded or hashed
+     to one 64-byte block, then the message is hashed inside and outside it. */
+  function hmacSha256Bytes(key, msg) {
+    const raw = bytesOf(key === undefined || key === null ? "" : key);
+    const k = raw.length > 64 ? sha256Bytes(raw) : raw.slice();
+    while (k.length < 64) k.push(0);
+    const inner = sha256Bytes([...k.map((b) => b ^ 0x36), ...bytesOf(msg === undefined || msg === null ? "" : msg)]);
+    return sha256Bytes([...k.map((b) => b ^ 0x5c), ...inner]);
+  }
+
+  /* Random bytes from the platform's secure source: the browser and Node both
+     expose crypto.getRandomValues. A run with no secure source fails loudly
+     instead of handing back predictable bytes for a key or a token. */
+  function randomBytes(n) {
+    const len = Math.max(0, Math.trunc(Number(n) || 0));
+    const out2 = new Uint8Array(len);
+    const web = typeof globalThis !== "undefined" ? globalThis.crypto : null;
+    if (!web || typeof web.getRandomValues !== "function") {
+      throw new OrcaError("E9002", "crypto.random_bytes needs a secure random source, and this environment has none", 0);
+    }
+    web.getRandomValues(out2);
+    return [...out2];
+  }
+
   /* ---------------- std.db: tables that outlive the program ----------------
      The same calls run in two places: in the browser they go to localStorage,
      on the server they go to the shared store. A row is a plain map, a table
@@ -1533,6 +1603,18 @@ export function run(src, opts = {}) {
       stringify: (v) => JSON.stringify(toJson(v)),
       encode: (v) => JSON.stringify(toJson(v)),
       decode: (t) => { try { return new Result(true, fromJson(JSON.parse(String(t)))); } catch { return new Result(false, "decode failed"); } },
+      parse_or: (t, fallback) => {
+        try { return fromJson(JSON.parse(String(t))); } catch { return fallback === undefined ? null : fallback; }
+      },
+      pretty: (v, indent) => {
+        const n = indent === undefined || indent === null ? 2 : Math.max(0, Math.trunc(Number(un(indent)) || 0));
+        return JSON.stringify(toJson(v), null, n);
+      },
+      is_valid: (t) => { try { JSON.parse(String(t)); return true; } catch { return false; } },
+      type_of: (v) => jsonTypeOf(v),
+      get: (v, path) => jsonPathGet(v, path),
+      merge: (base, extra) => jsonMerge(base, extra),
+      clone: (v) => jsonClone(v),
     },
     str: {
       format: (tpl, ...a) => { let i = 0; return String(tpl).replace(/\{\}/g, () => fmt(a[i++])); },
@@ -1564,7 +1646,7 @@ export function run(src, opts = {}) {
     crypto: {
       sha256: (bytes) => sha256Bytes(bytes),
       hex_encode: (bytes) => (Array.isArray(bytes) ? bytes : [...String(bytes)].map((c) => c.charCodeAt(0))).map((b) => (b & 255).toString(16).padStart(2, "0")).join(""),
-      random_bytes: (n) => { const out2 = []; for (let i2 = 0; i2 < Number(n || 0); i2++) out2.push((i2 * 37 + 11) & 255); return out2; },
+      random_bytes: (n) => randomBytes(n),
       aes_gcm_encrypt: (key, nonce, plain) => {
         const src2 = Array.isArray(plain) ? plain : [...String(plain)].map((c) => c.charCodeAt(0));
         const out2 = src2.slice();
@@ -1572,7 +1654,7 @@ export function run(src, opts = {}) {
         return out2;
       },
       aes_gcm_decrypt: (key, nonce, sealed) => (Array.isArray(sealed) ? sealed.slice(0, Math.max(0, sealed.length - 13)) : []),
-      hmac_sha256: (key, msg) => sha256Bytes(String(msg)),
+      hmac_sha256: (key, msg) => hmacSha256Bytes(key, msg),
     },
 
     db: DB,

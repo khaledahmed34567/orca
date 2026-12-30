@@ -126,3 +126,22 @@ test "adds"
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `http`, `log`, `time`,
 `db` and `bridge`.
+
+### `std.json`
+
+`json.parse(text) -> Result<Any, String>`, `json.parse_or(text, fallback) -> Any`,
+`json.stringify(value) -> String`, `json.pretty(value, indent = 2) -> String`,
+`json.is_valid(text) -> Bool`, `json.type_of(value) -> String` (`"object"`,
+`"array"`, `"string"`, `"number"`, `"bool"`, `"none"`), `json.get(value, path) -> Any?`
+(a dotted path such as `"user.name"` or `"items.0.id"`, `none` when it is missing),
+`json.merge(base, extra) -> Map` (deep, `extra` wins) and `json.clone(value) -> Any`
+(a deep copy of the maps and lists).
+
+### Changed in 1.0
+
+- `crypto.hmac_sha256(key, msg)` was hashing `msg` alone and ignoring `key`. It is a
+  real HMAC-SHA256 now, so the key changes the digest and it no longer equals
+  `crypto.sha256(msg)`.
+- `crypto.random_bytes(n)` was returning a fixed pattern of bytes. It now fills them
+  from the platform's secure random source, and it fails loudly (`E9002`) in a host
+  that has no such source instead of handing back predictable bytes for a key.
