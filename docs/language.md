@@ -228,8 +228,25 @@ Fields follow RFC 4180: a field may be quoted, a quoted field keeps commas and n
 `""` inside quotes is one quote, and rows may end in `\n` or `\r\n`. `csv.stringify`
 ends every row with `\n`.
 
+### `std.env`
+
+`env.get(name) -> String?`, `env.get_or(name, fallback) -> String`, `env.has(name) -> Bool`,
+`env.var(name) -> String?` (the same as `env.get`) and `env.args() -> List<String>`.
+It is read only: no call writes a variable, and no call lists them. In the browser there
+is no environment, so every read is `none` and `env.has` is `false`.
+
+### `std.path`
+
+`path.join(parts) -> String`, `path.normalize(p) -> String` (resolves `.`, `..` and
+repeated slashes), `path.basename(p)`, `path.dirname(p)`, `path.extname(p) -> String`
+(`".txt"`, or `""`; `.gitignore` has no extension), `path.stem(p) -> String`,
+`path.is_absolute(p) -> Bool` and `path.split(p) -> List<String>`.
+
 ### Changed in 1.0
 
+- `env.var(name)` always answered `none` and `env.args()` always answered `[]`. They read
+  the host now: a variable that is set comes back, and a program's arguments are its own.
+  In the browser both still answer `none` and `[]`, because there is nothing to read.
 - `crypto.aes_gcm_encrypt` and `crypto.aes_gcm_decrypt` used to hand back the plaintext
   with a fixed 13-byte tail, which looked like encryption and was not. Both raise
   `E9002` now: a program that needs encryption should use a real crypto library.

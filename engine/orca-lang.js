@@ -1438,6 +1438,55 @@ export function run(src, opts = {}) {
     return /[",\n\r]/.test(s) ? '"' + s.split('"').join('""') + '"' : s;
   };
   const csvLine = (fields) => (Array.isArray(fields) ? fields : []).map(csvField).join(",");
+
+  /* ---- std.env and std.path ---- */
+  const hostEnv = () => {
+    if (typeof process === "undefined" || !process || !process.env) return null;
+    return process.env;
+  };
+  const envGet = (name) => {
+    const key = String(name === undefined || name === null ? "" : name);
+    if (key === "") return null;
+    const host = hostEnv();
+    if (!host) return null;
+    const v = host[key];
+    return typeof v === "string" ? v : null;
+  };
+  const pathNormalize = (p) => {
+    const raw = String(p === undefined || p === null ? "" : p);
+    const abs = raw.startsWith("/");
+    const kept = [];
+    for (const part of raw.split("/")) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        if (kept.length && kept[kept.length - 1] !== "..") kept.pop();
+        else if (!abs) kept.push("..");
+        continue;
+      }
+      kept.push(part);
+    }
+    const joined = kept.join("/");
+    if (abs) return "/" + joined;
+    return joined === "" ? "." : joined;
+  };
+  const pathBase = (p) => {
+    const norm = pathNormalize(p);
+    if (norm === "/" || norm === ".") return norm === "/" ? "" : ".";
+    const at = norm.lastIndexOf("/");
+    return at < 0 ? norm : norm.slice(at + 1);
+  };
+  const pathDir = (p) => {
+    const norm = pathNormalize(p);
+    const at = norm.lastIndexOf("/");
+    if (at < 0) return ".";
+    if (at === 0) return "/";
+    return norm.slice(0, at);
+  };
+  const pathExt = (p) => {
+    const base = pathBase(p);
+    const at = base.lastIndexOf(".");
+    return at <= 0 ? "" : base.slice(at);
+  };
   const structs = new Map();
   METHOD_TABLE.clear();
   TRAIT_IMPLS.clear();
@@ -2117,8 +2166,35 @@ export function run(src, opts = {}) {
       await: (v) => v,
     },
     env: {
-      args: () => [],
-      var: (name) => null,
+      args: () => (typeof process !== "undefined" && Array.isArray(process.argv) ? process.argv.slice(2) : []),
+      var: (name) => envGet(name),
+      get: (name) => envGet(name),
+      get_or: (name, fallback) => {
+        const v = envGet(name);
+        return v === null ? String(fallback === undefined || fallback === null ? "" : fallback) : v;
+      },
+      has: (name) => envGet(name) !== null,
+    },
+    path: {
+      join: (parts) => {
+        const list = Array.isArray(parts) ? parts : [];
+        return pathNormalize(list.map((p) => String(p === undefined || p === null ? "" : p)).join("/"));
+      },
+      normalize: (p) => pathNormalize(p),
+      basename: (p) => pathBase(p),
+      dirname: (p) => pathDir(p),
+      extname: (p) => pathExt(p),
+      stem: (p) => {
+        const base = pathBase(p);
+        const ext = pathExt(p);
+        return ext === "" ? base : base.slice(0, base.length - ext.length);
+      },
+      is_absolute: (p) => String(p === undefined || p === null ? "" : p).startsWith("/"),
+      split: (p) => {
+        const norm = pathNormalize(p);
+        if (norm === "." || norm === "/") return [];
+        return norm.split("/").filter((part) => part !== "");
+      },
     },
     log: {
       info: (msg, opts) => { out.push(`INFO ${msg}${fieldsText(opts)}`); return null; },
