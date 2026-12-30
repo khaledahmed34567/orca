@@ -1927,21 +1927,21 @@ export function run(src, opts = {}) {
     },
     json: {
       parse: (t) => { try { return new Result(true, fromJson(JSON.parse(String(t)))); } catch { return new Result(false, "invalid JSON"); } },
-      stringify: (v) => JSON.stringify(toJson(v)),
-      encode: (v) => JSON.stringify(toJson(v)),
+      stringify: (v) => JSON.stringify(toJson(jsonValue(v, "json.stringify"))),
+      encode: (v) => JSON.stringify(toJson(jsonValue(v, "json.encode"))),
       decode: (t) => { try { return new Result(true, fromJson(JSON.parse(String(t)))); } catch { return new Result(false, "decode failed"); } },
       parse_or: (t, fallback) => {
         try { return fromJson(JSON.parse(String(t))); } catch { return fallback === undefined ? null : fallback; }
       },
       pretty: (v, indent) => {
         const n = indent === undefined || indent === null ? 2 : Math.max(0, Math.trunc(Number(un(indent)) || 0));
-        return JSON.stringify(toJson(v), null, n);
+        return JSON.stringify(toJson(jsonValue(v, "json.pretty")), null, n);
       },
       is_valid: (t) => { try { JSON.parse(String(t)); return true; } catch { return false; } },
       type_of: (v) => jsonTypeOf(jsonValue(v, "json.type_of")),
       get: (v, path) => jsonPathGet(v, path),
-      merge: (base, extra) => jsonMerge(base, extra),
-      clone: (v) => jsonClone(v),
+      merge: (base, extra) => jsonMerge(jsonValue(base, "json.merge"), jsonValue(extra, "json.merge")),
+      clone: (v) => jsonClone(jsonValue(v, "json.clone")),
     },
     regex: {
       is_valid: (pattern, flags) => { try { new RegExp(String(pattern), rxFlags(flags, false)); return true; } catch { return false; } },
