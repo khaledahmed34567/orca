@@ -1,0 +1,14 @@
+{
+  "name": "orca-lang",
+  "version": "0.1.0-beta",
+  "description": "Orca: a programming language that starts easy and stays powerful. Engine, CLI and tests.",
+  "type": "module",
+  "bin": { "orca": "./cli/orca.mjs" },
+  "scripts": {
+    "test": "node tests/lang-tests.mjs && node tests/conformance-tests.mjs && node tests/stdlib-tests.mjs && node tests/project-tests.mjs",
+    "run": "node cli/orca.mjs run"
+  },
+  "license": "MIT",
+  "author": "Khaled Ahmed",
+  "engines": { "node": ">=20" }
+}
