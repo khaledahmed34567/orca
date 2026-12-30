@@ -8,7 +8,7 @@
     "test": "node tests/lang-tests.mjs && node tests/conformance-tests.mjs && node tests/stdlib-tests.mjs && node tests/project-tests.mjs",
     "run": "node cli/orca.mjs run"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "author": "Khaled Ahmed",
   "engines": { "node": ">=20" }
 }

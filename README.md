@@ -81,4 +81,4 @@ Beta: the surface is settled, the details are still moving.
 
 ## Licence
 
-MIT. See `LICENSE`.
+Apache License 2.0. See `LICENSE` and `NOTICE`.
