@@ -21,6 +21,16 @@ const cases = [
   ["json: pretty takes an indent", `say json.pretty({"a": 1}, 4)`, ["{\n    \"a\": 1\n}"]],
   ["json: pretty of a list", `say json.pretty([1, 2])`, ["[\n  1,\n  2\n]"]],
   ["json: stringify stays compact", `say json.stringify({"a": 1, "b": [true, "x"]})`, ["{\"a\":1,\"b\":[true,\"x\"]}"]],
+  ["json: get reads the result of parse", `say json.get(json.parse("{\\"a\\":{\\"b\\":7}}"), "a.b")`, ["7"]],
+  ["json: get reads a parsed list index", `say json.get(json.parse("[{\\"id\\":5}]"), "0.id")`, ["5"]],
+  ["json: type_of reads the result of parse", `say json.type_of(json.parse("[1]"))\nsay json.type_of(json.parse("{\\"a\\":1}"))`, ["array", "object"]],
+  ["json: get reads a struct field", `struct P
+    name: String
+
+let p = P(name = "Sara")
+say json.get(p, "name")
+say json.get(p, "nope")`, ["Sara", "none"]],
+  ["json: get on an err says so", `let s = json.get(json.parse("{bad"), "a") catch |e| "clear error"\nsay s`, ["clear error"]],
   ["json: round trip through text", `let text = json.stringify({"a": [1, {"b": 2}]})\nsay text\nsay json.parse(text)`, ["{\"a\":[1,{\"b\":2}]}", "ok({a: [1, {b: 2}]})"]],
 ];
 

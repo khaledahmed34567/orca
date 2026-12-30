@@ -21,6 +21,9 @@ const cases = [
   ["time: diff_ms", `say time.diff_ms(time.from_unix(60), time.from_unix(0))`, ["60000"]],
   ["time: leap years", `say time.is_leap_year(2024)\nsay time.is_leap_year(2000)\nsay time.is_leap_year(1900)\nsay time.is_leap_year(2023)`, ["true", "true", "false", "false"]],
   ["time: days in a month", `say time.days_in_month(2024, 2)\nsay time.days_in_month(2023, 2)\nsay time.days_in_month(2026, 12)\nsay time.days_in_month(2026, 4)`, ["29", "28", "31", "30"]],
+  ["time: diff_ms reads the results of parse", `say time.diff_ms(time.parse("2026-01-02"), time.parse("2026-01-01"))`, ["86400000"]],
+  ["time: format reads the result of parse", `say time.format(time.parse("2026-01-02"), "%F")\nsay time.format(time.add_days(time.parse("2026-01-02"), 3), "%F")`, ["2026-01-02", "2026-01-05"]],
+  ["time: an err date says so", `let s = time.format(time.parse("nope"), "%F") catch |e| "clear error"\nsay s`, ["clear error"]],
   ["time: an unknown zone is a clear error", `let s = time.format(time.to_zone(time.from_unix(0), "Mars/Olympus"), "%F") catch |e| "bad zone"\nsay s`, ["bad zone"]],
   ["time: a DateTime prints as a timestamp", `say time.utc(time.from_unix(1700000000))`, ["2023-11-14 22:13:20"]],
 ];

@@ -1162,10 +1162,19 @@ export function run(src, opts = {}) {
     if (v && typeof v === "object") return "object";
     return "unknown";
   };
+  /* `json.parse` answers a Result, and the next call reads the value it holds:
+     ok(...) opens up, and err(...) says what went wrong instead of going quiet. */
+  const jsonValue = (v, what) => {
+    if (v instanceof Result) {
+      if (!v.ok) throw new OrcaError("E9003", `${what} got err(${fmt(v.value)})`, 0);
+      return v.value;
+    }
+    return v;
+  };
   const jsonPathGet = (value, path) => {
     const raw = path === null || path === undefined ? "" : String(path);
-    if (raw === "") return value;
-    let cur = value;
+    let cur = jsonValue(value, "json.get");
+    if (raw === "") return cur;
     for (const seg of raw.split(".")) {
       if (cur instanceof Map) {
         if (cur.has(seg)) { cur = cur.get(seg); continue; }
@@ -1176,6 +1185,9 @@ export function run(src, opts = {}) {
         const i = Number(seg);
         if (!Number.isInteger(i) || i < 0 || i >= cur.length) return null;
         cur = cur[i];
+      } else if (cur && cur[STRUCT]) {
+        if (!cur.fields.has(seg)) return null;
+        cur = cur.fields.get(seg);
       } else return null;
     }
     return cur === undefined ? null : cur;
@@ -1199,6 +1211,10 @@ export function run(src, opts = {}) {
   const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
   const dtMsOf = (v) => {
+    if (v instanceof Result) {
+      if (!v.ok) throw new OrcaError("E9003", `expected a DateTime, got err(${fmt(v.value)})`, 0);
+      return dtMsOf(v.value);
+    }
     if (v && typeof v === "object" && typeof v.__dt === "number") return v.__dt;
     if (v instanceof Fl) return Math.trunc(v.v);
     if (typeof v === "number") return Math.trunc(v);
@@ -1922,7 +1938,7 @@ export function run(src, opts = {}) {
         return JSON.stringify(toJson(v), null, n);
       },
       is_valid: (t) => { try { JSON.parse(String(t)); return true; } catch { return false; } },
-      type_of: (v) => jsonTypeOf(v),
+      type_of: (v) => jsonTypeOf(jsonValue(v, "json.type_of")),
       get: (v, path) => jsonPathGet(v, path),
       merge: (base, extra) => jsonMerge(base, extra),
       clone: (v) => jsonClone(v),

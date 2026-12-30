@@ -144,6 +144,9 @@ test "adds"
 (a dotted path such as `"user.name"` or `"items.0.id"`, `none` when it is missing),
 `json.merge(base, extra) -> Map` (deep, `extra` wins) and `json.clone(value) -> Any`
 (a deep copy of the maps and lists).
+`json.get` and `json.type_of` also take what `json.parse` returns: an `ok(...)` is
+opened, and an `err(...)` is an error rather than a quiet `none`. A path walks maps,
+lists (by index) and struct fields.
 
 ### `std.time`
 
@@ -162,6 +165,8 @@ A `DateTime` is a moment with an optional zone. `dt.format(pattern)` and
 `%Y-%m-%d %H:%M:%S`. Patterns: `%Y %y %m %d %H %M %S %F %T %A %a %B %b %z %%`.
 `time.to_zone` takes an IANA name such as `"Africa/Cairo"`; an unknown name is
 `E9003`.
+A `DateTime` argument also takes the result of `time.parse`: `ok(...)` is opened, and
+`err(...)` is an error rather than a `NaN`.
 
 ### `std.math`
 
