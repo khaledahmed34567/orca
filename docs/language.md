@@ -167,6 +167,23 @@ is `2`), `math.gcd(a, b) -> Int`, `math.lcm(a, b) -> Int`,
 `math.acos`, `math.atan`, `math.atan2(y, x)` (radians), `math.to_radians(deg)`,
 `math.to_degrees(rad)`, `math.hypot(a, b)` and `math.round_to(n, digits) -> Float`.
 
+### `std.regex`
+
+`regex.is_valid(pattern, flags = "") -> Bool`, `regex.escape(text) -> String`,
+`regex.is_match(text, pattern, flags = "") -> Bool`,
+`regex.count(text, pattern, flags = "") -> Int`,
+`regex.find(text, pattern, flags = "") -> String?`,
+`regex.find_all(text, pattern, flags = "") -> List<String>`,
+`regex.find_index(text, pattern, flags = "") -> Int` (`-1` when there is no match),
+`regex.groups(text, pattern, flags = "") -> List<String>?` (the whole match, then each
+group, `none` for a group that did not take part),
+`regex.split(text, pattern, flags = "") -> List<String>`,
+`regex.replace(text, pattern, replacement, flags = "") -> String` (the first match) and
+`regex.replace_all(text, pattern, replacement, flags = "") -> String`. Flags are
+`g i m s u y`; a pattern or a flag that does not compile is `E9003`. A replacement
+reads `$1` and `$&`. A pattern is an ordinary Orca string, so a backslash that is not
+one of the string's own escapes has to be doubled: write `"\\d+"` to mean `\d+`.
+
 ### Changed in 1.0
 
 - `time.now()` returned a fixed string's worth of data (`2026-12-30 19:02`) and

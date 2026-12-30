@@ -1308,6 +1308,18 @@ export function run(src, opts = {}) {
     }
     return new Result(true, dtMake(new Date(year, month - 1, day, got.H, got.M, got.S, 0).getTime(), null));
   };
+
+  /* ---- std.regex: a thin, honest layer over the host's regular expressions ---- */
+  const RX_FLAGS = /^[gimsuy]*$/;
+  const rxFlags = (flags, forceGlobal) => {
+    const raw = flags === undefined || flags === null ? "" : String(flags);
+    if (!RX_FLAGS.test(raw)) throw new OrcaError("E9003", `unsupported regex flags: ${raw}`, 0);
+    return forceGlobal && !raw.includes("g") ? raw + "g" : raw;
+  };
+  const rxMake = (pattern, flags, forceGlobal) => {
+    try { return new RegExp(String(pattern), rxFlags(flags, forceGlobal)); }
+    catch (e) { throw new OrcaError("E9003", `invalid pattern: ${pattern}`, 0); }
+  };
   const structs = new Map();
   METHOD_TABLE.clear();
   TRAIT_IMPLS.clear();
@@ -1747,6 +1759,39 @@ export function run(src, opts = {}) {
       get: (v, path) => jsonPathGet(v, path),
       merge: (base, extra) => jsonMerge(base, extra),
       clone: (v) => jsonClone(v),
+    },
+    regex: {
+      is_valid: (pattern, flags) => { try { new RegExp(String(pattern), rxFlags(flags, false)); return true; } catch { return false; } },
+      escape: (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      is_match: (text, pattern, flags) => rxMake(pattern, flags, false).test(String(text)),
+      count: (text, pattern, flags) => {
+        const re = rxMake(pattern, flags, true), s = String(text);
+        let n = 0, m;
+        while ((m = re.exec(s)) !== null) { n++; if (m[0] === "") re.lastIndex++; }
+        return n;
+      },
+      find: (text, pattern, flags) => {
+        const m = rxMake(pattern, flags, false).exec(String(text));
+        return m ? m[0] : null;
+      },
+      find_all: (text, pattern, flags) => {
+        const re = rxMake(pattern, flags, true), s = String(text), found = [];
+        let m;
+        while ((m = re.exec(s)) !== null) { found.push(m[0]); if (m[0] === "") re.lastIndex++; }
+        return found;
+      },
+      find_index: (text, pattern, flags) => {
+        const m = rxMake(pattern, flags, false).exec(String(text));
+        return m ? m.index : -1;
+      },
+      groups: (text, pattern, flags) => {
+        const m = rxMake(pattern, flags, false).exec(String(text));
+        if (!m) return null;
+        return [m[0], ...m.slice(1).map((g) => (g === undefined ? null : g))];
+      },
+      split: (text, pattern, flags) => String(text).split(rxMake(pattern, flags, false)),
+      replace: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, false), String(replacement)),
+      replace_all: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, true), String(replacement)),
     },
     str: {
       format: (tpl, ...a) => { let i = 0; return String(tpl).replace(/\{\}/g, () => fmt(a[i++])); },
