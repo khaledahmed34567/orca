@@ -270,6 +270,11 @@ say x
 `, "E9000"],
 );
 
+CASES.push(
+  ["raw string keeps every character", `say r"\\d+"\nsay r"a\\nb".len()\nsay r"\${1 + 1}"`, "\\d+|4|${1 + 1}"],
+  ["a normal string still escapes", `say "a\\nb".len()`, "3"],
+);
+
 let pass = 0, fail = 0;
 for (const [name, code, want] of CASES) {
   let got;

@@ -14,6 +14,15 @@ const cases = [
   ["crypto: random_bytes length", `say crypto.random_bytes(16).len()\nsay crypto.random_bytes(0).len()`, ["16", "0"]],
   ["crypto: random_bytes differs each call", `let a = crypto.random_bytes(16)\nlet b = crypto.random_bytes(16)\nsay crypto.hex_encode(a) == crypto.hex_encode(b)`, ["false"]],
   ["crypto: random_bytes stays in a byte", `let b = crypto.random_bytes(32)\nsay b.all(|x| x >= 0 and x <= 255)`, ["true"]],
+  ["crypto: text to bytes and back", `say crypto.bytes("A").len()\nsay crypto.bytes("س").len()\nsay crypto.text([65, 66])\nsay crypto.text(crypto.bytes("سارة"))`, ["1", "2", "AB", "سارة"]],
+  ["crypto: hex_decode", `say crypto.hex_decode("ff00")\nsay crypto.hex_decode("zz")\nsay crypto.hex_decode("abc")`, ["ok([255, 0])", "err(invalid hex)", "err(invalid hex)"]],
+  ["crypto: sha256_hex", `say crypto.sha256_hex("abc")\nsay crypto.sha256_hex("")`, ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]],
+  ["crypto: hmac_sha256_hex", `say crypto.hmac_sha256_hex("key", "msg")`, ["2d93cbc1be167bcb1637a4a23cbff01a7878f0c50ee833954ea5221bb1b8c628"]],
+  ["crypto: random_int stays in range", `let ok = true\nfor i in 0..300\n    let n = crypto.random_int(5, 7)\n    if n < 5 or n > 7\n        ok = false\nsay ok`, ["true"]],
+  ["crypto: random_int of one value", `say crypto.random_int(4, 4)`, ["4"]],
+  ["crypto: random_hex", `say crypto.random_hex(4).len()\nsay crypto.random_hex(0)\nsay crypto.random_hex() == crypto.random_hex()`, ["8", "", "false"]],
+  ["crypto: equal", `say crypto.equal("abc", "abc")\nsay crypto.equal("abc", "abd")\nsay crypto.equal("abc", "abcd")`, ["true", "false", "false"]],
+  ["crypto: aes_gcm says it is not implemented", `let s = crypto.aes_gcm_encrypt("k", "n", "secret") catch |e| "not implemented"\nsay s\nlet t = crypto.aes_gcm_decrypt("k", "n", [1, 2]) catch |e| "not implemented"\nsay t`, ["not implemented", "not implemented"]],
 ];
 
 let pass = 0, fail = 0;

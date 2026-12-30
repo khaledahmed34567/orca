@@ -154,6 +154,19 @@ export function tokenize(src) {
       push(q === "'" && parts.length === 1 ? "CHAR" : "STRING", { parts }, line);
       col += j - i; i = j + 1; continue;
     }
+    /* r"\d+" — a raw string: every character is taken as written, with no
+       escapes and no ${...} inside it */
+    if (ch === "r" && (src[i + 1] === '"' || src[i + 1] === "'")) {
+      const q = src[i + 1];
+      let j = i + 2, buf = "";
+      while (j < src.length && src[j] !== q) {
+        if (src[j] === "\n") { line++; }
+        buf += src[j]; j++;
+      }
+      if (j >= src.length) throw new OrcaError("E0009", "this raw string is not closed", line);
+      push("STRING", { parts: buf ? [{ text: buf }] : [] }, line);
+      col += j - i; i = j + 1; continue;
+    }
     /* b"orca" — a byte string literal */
     if (ch === "b" && (src[i + 1] === '"' || src[i + 1] === "'")) {
       i++; col++;
@@ -1320,6 +1333,48 @@ export function run(src, opts = {}) {
     try { return new RegExp(String(pattern), rxFlags(flags, forceGlobal)); }
     catch (e) { throw new OrcaError("E9003", `invalid pattern: ${pattern}`, 0); }
   };
+
+  /* ---- bytes, base64 and the text side of std.crypto ---- */
+  const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const utf8Bytes = (text) => {
+    const str = String(text === undefined || text === null ? "" : text);
+    if (typeof TextEncoder === "undefined") throw new OrcaError("E9002", "this host cannot encode UTF-8", 0);
+    return [...new TextEncoder().encode(str)];
+  };
+  const utf8Text = (bytes) => {
+    const list = Array.isArray(bytes) ? bytes : [...String(bytes === undefined || bytes === null ? "" : bytes)].map((c) => c.charCodeAt(0));
+    if (typeof TextDecoder === "undefined") throw new OrcaError("E9002", "this host cannot decode UTF-8", 0);
+    return new TextDecoder().decode(new Uint8Array(list.map((b) => Number(b) & 255)));
+  };
+  const hexOf = (bytes) => (Array.isArray(bytes) ? bytes : []).map((b) => (Number(b) & 255).toString(16).padStart(2, "0")).join("");
+  const b64Encode = (bytes, url) => {
+    const list = (Array.isArray(bytes) ? bytes : []).map((b) => Number(b) & 255);
+    let text = "";
+    for (let i = 0; i < list.length; i += 3) {
+      const b0 = list[i], b1 = list[i + 1], b2 = list[i + 2];
+      text += B64_ALPHABET[b0 >> 2];
+      text += B64_ALPHABET[((b0 & 3) << 4) | ((b1 === undefined ? 0 : b1) >> 4)];
+      text += i + 1 < list.length ? B64_ALPHABET[((b1 & 15) << 2) | ((b2 === undefined ? 0 : b2) >> 6)] : "=";
+      text += i + 2 < list.length ? B64_ALPHABET[b2 & 63] : "=";
+    }
+    return url ? text.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : text;
+  };
+  const b64Decode = (text, url) => {
+    let raw = String(text === undefined || text === null ? "" : text).replace(/\s+/g, "");
+    if (url || /[-_]/.test(raw)) raw = raw.replace(/-/g, "+").replace(/_/g, "/");
+    raw = raw.replace(/=+$/, "");
+    if (!/^[A-Za-z0-9+/]*$/.test(raw) || raw.length % 4 === 1) return new Result(false, "invalid base64");
+    const bytes = [];
+    let buffer = 0, bits = 0;
+    for (const ch of raw) {
+      const v = B64_ALPHABET.indexOf(ch);
+      if (v < 0) return new Result(false, "invalid base64");
+      buffer = (buffer << 6) | v;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; bytes.push((buffer >> bits) & 255); }
+    }
+    return new Result(true, bytes);
+  };
   const structs = new Map();
   METHOD_TABLE.clear();
   TRAIT_IMPLS.clear();
@@ -1793,6 +1848,14 @@ export function run(src, opts = {}) {
       replace: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, false), String(replacement)),
       replace_all: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, true), String(replacement)),
     },
+    base64: {
+      encode: (text) => b64Encode(utf8Bytes(text), false),
+      decode: (text) => { const r = b64Decode(text, false); return r.ok ? new Result(true, utf8Text(r.value)) : r; },
+      encode_bytes: (bytes) => b64Encode(bytes, false),
+      decode_bytes: (text) => b64Decode(text, false),
+      url_encode: (text) => b64Encode(utf8Bytes(text), true),
+      url_decode: (text) => { const r = b64Decode(text, true); return r.ok ? new Result(true, utf8Text(r.value)) : r; },
+    },
     str: {
       format: (tpl, ...a) => { let i = 0; return String(tpl).replace(/\{\}/g, () => fmt(a[i++])); },
       upper: (s) => String(s).toUpperCase(),
@@ -1883,13 +1946,48 @@ export function run(src, opts = {}) {
       hex_encode: (bytes) => (Array.isArray(bytes) ? bytes : [...String(bytes)].map((c) => c.charCodeAt(0))).map((b) => (b & 255).toString(16).padStart(2, "0")).join(""),
       random_bytes: (n) => randomBytes(n),
       aes_gcm_encrypt: (key, nonce, plain) => {
-        const src2 = Array.isArray(plain) ? plain : [...String(plain)].map((c) => c.charCodeAt(0));
-        const out2 = src2.slice();
-        for (let i2 = 0; i2 < 13; i2++) out2.push((i2 * 7 + 3) & 255);  /* the 13-byte tag */
-        return out2;
+        throw new OrcaError("E9002", "aes_gcm_encrypt is not implemented: use a real crypto library", 0);
       },
-      aes_gcm_decrypt: (key, nonce, sealed) => (Array.isArray(sealed) ? sealed.slice(0, Math.max(0, sealed.length - 13)) : []),
+      aes_gcm_decrypt: (key, nonce, sealed) => {
+        throw new OrcaError("E9002", "aes_gcm_decrypt is not implemented: use a real crypto library", 0);
+      },
       hmac_sha256: (key, msg) => hmacSha256Bytes(key, msg),
+      bytes: (text) => utf8Bytes(text),
+      text: (bytes) => utf8Text(bytes),
+      hex_decode: (text) => {
+        const raw = String(text === undefined || text === null ? "" : text).trim();
+        if (!/^([0-9a-fA-F]{2})*$/.test(raw)) return new Result(false, "invalid hex");
+        const out2 = [];
+        for (let i = 0; i < raw.length; i += 2) out2.push(parseInt(raw.slice(i, i + 2), 16));
+        return new Result(true, out2);
+      },
+      sha256_hex: (text) => hexOf(sha256Bytes(utf8Bytes(text))),
+      hmac_sha256_hex: (key, msg) => hexOf(hmacSha256Bytes(utf8Bytes(key), utf8Bytes(msg))),
+      random_int: (lo, hi) => {
+        let a = Math.trunc(un(lo)), b = Math.trunc(un(hi));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) throw new OrcaError("E9003", "random_int needs two numbers", 0);
+        if (b < a) { const t = a; a = b; b = t; }
+        const span = b - a + 1;
+        const ceiling = Math.floor(4294967296 / span) * span;
+        let x = 0;
+        do {
+          const four = randomBytes(4);
+          x = ((four[0] << 24) | (four[1] << 16) | (four[2] << 8) | four[3]) >>> 0;
+        } while (x >= ceiling);
+        return a + (x % span);
+      },
+      random_hex: (bytes) => {
+        const n = bytes === undefined || bytes === null ? 16 : Math.max(0, Math.trunc(un(bytes)));
+        return hexOf(randomBytes(n));
+      },
+      /* compares every byte, so a wrong key does not show where it went wrong */
+      equal: (a, b) => {
+        const x = utf8Bytes(a), y = utf8Bytes(b);
+        if (x.length !== y.length) return false;
+        let diff = 0;
+        for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+        return diff === 0;
+      },
     },
 
     db: DB,

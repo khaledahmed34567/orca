@@ -18,6 +18,7 @@ const cases = [
   ["regex: escape", `say regex.escape("a.b*c")\nsay regex.is_match("a.b", regex.escape("a.b"))\nsay regex.is_match("axb", regex.escape("a.b"))`, ["a\\.b\\*c", "true", "false"]],
   ["regex: is_valid", `say regex.is_valid("[a-z]")\nsay regex.is_valid("[a-z")\nsay regex.is_valid("a", "i")`, ["true", "false", "true"]],
   ["regex: a class needs a doubled backslash", `say regex.is_match("a1", "\\\\d")\nsay regex.is_match("a1", "\\d")`, ["true", "false"]],
+  ["regex: a raw string is a clean pattern", `say regex.find("a1b22", r"\\d+")\nsay regex.is_match("a1", r"^[a-z]\\d$")`, ["1", "true"]],
   ["regex: a bad pattern is a clear error", `let s = regex.find("x", "[") catch |e| "bad pattern"\nsay s`, ["bad pattern"]],
   ["regex: a bad flag is a clear error", `let s = regex.find("x", "x", "q") catch |e| "bad flags"\nsay s`, ["bad flags"]],
 ];

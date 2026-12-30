@@ -15,6 +15,14 @@ const limit = 10
 function gets the same map, list, set, queue or stack, and a change it makes is
 visible to the caller.
 
+**Raw strings.** `r"\d+"` keeps every character as written: no escapes and no
+`${...}`, so a regular expression stays the pattern you meant.
+
+```orca
+say r"\d+"                    # \d+
+say regex.find("a1b22", r"\d+")
+```
+
 ## Control flow
 
 ```orca
@@ -184,8 +192,31 @@ group, `none` for a group that did not take part),
 reads `$1` and `$&`. A pattern is an ordinary Orca string, so a backslash that is not
 one of the string's own escapes has to be doubled: write `"\\d+"` to mean `\d+`.
 
+### `std.crypto`
+
+`crypto.sha256(bytes) -> List<Int>`, `crypto.sha256_hex(text) -> String`,
+`crypto.hmac_sha256(key, msg) -> List<Int>`, `crypto.hmac_sha256_hex(key, msg) -> String`,
+`crypto.hex_encode(bytes) -> String`, `crypto.hex_decode(text) -> Result<List<Int>, String>`,
+`crypto.bytes(text) -> List<Int>` (the UTF-8 bytes), `crypto.text(bytes) -> String`,
+`crypto.random_bytes(n) -> List<Int>`, `crypto.random_hex(bytes = 16) -> String`,
+`crypto.random_int(lo, hi) -> Int` (both ends included), and `crypto.equal(a, b) -> Bool`,
+which compares every byte so a wrong token does not show where it differs.
+`crypto.sha256` and `crypto.hmac_sha256` take bytes; the `_hex` helpers take text and
+encode it as UTF-8 first.
+
+### `std.base64`
+
+`base64.encode(text) -> String`, `base64.decode(text) -> Result<String, String>`,
+`base64.encode_bytes(bytes) -> String`,
+`base64.decode_bytes(text) -> Result<List<Int>, String>`, `base64.url_encode(text) -> String`
+and `base64.url_decode(text) -> Result<String, String>` (the url alphabet, without
+padding). Text that is not base64 is `err("invalid base64")`.
+
 ### Changed in 1.0
 
+- `crypto.aes_gcm_encrypt` and `crypto.aes_gcm_decrypt` used to hand back the plaintext
+  with a fixed 13-byte tail, which looked like encryption and was not. Both raise
+  `E9002` now: a program that needs encryption should use a real crypto library.
 - `time.now()` returned a fixed string's worth of data (`2026-12-30 19:02`) and
   `time.instant().ms()` returned `0`. Both read the real clock now, so a program
   that asks the time gets the time.
