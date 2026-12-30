@@ -212,6 +212,22 @@ encode it as UTF-8 first.
 and `base64.url_decode(text) -> Result<String, String>` (the url alphabet, without
 padding). Text that is not base64 is `err("invalid base64")`.
 
+### `std.uuid`
+
+`uuid.v4() -> String` (random), `uuid.v7() -> String` (time-ordered: the first 48 bits
+are the millisecond, so v7 values sort by when they were made), `uuid.nil() -> String`,
+`uuid.is_valid(text) -> Bool` and `uuid.version(text) -> Int` (the version digit, `0` for
+the nil uuid, `-1` when the text is not a uuid).
+
+### `std.csv`
+
+`csv.parse(text) -> List<List<String>>`, `csv.records(text) -> List<Map>` (the first row
+is the header), `csv.stringify(rows) -> String`, `csv.stringify_records(rows) -> String`,
+`csv.parse_line(text) -> List<String>` and `csv.stringify_line(fields) -> String`.
+Fields follow RFC 4180: a field may be quoted, a quoted field keeps commas and newlines,
+`""` inside quotes is one quote, and rows may end in `\n` or `\r\n`. `csv.stringify`
+ends every row with `\n`.
+
 ### Changed in 1.0
 
 - `crypto.aes_gcm_encrypt` and `crypto.aes_gcm_decrypt` used to hand back the plaintext

@@ -1375,6 +1375,69 @@ export function run(src, opts = {}) {
     }
     return new Result(true, bytes);
   };
+
+  /* ---- std.uuid and std.csv ---- */
+  const hexByte = (b) => (Number(b) & 255).toString(16).padStart(2, "0");
+  const uuidFormat = (bytes) => {
+    const h = bytes.map(hexByte).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+  };
+  const uuidV4 = () => {
+    const b = randomBytes(16);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    return uuidFormat(b);
+  };
+  const uuidV7 = () => {
+    const ms = Date.now();
+    const b = randomBytes(16);
+    b[0] = Math.floor(ms / 1099511627776) & 255;
+    b[1] = Math.floor(ms / 4294967296) & 255;
+    b[2] = Math.floor(ms / 16777216) & 255;
+    b[3] = Math.floor(ms / 65536) & 255;
+    b[4] = Math.floor(ms / 256) & 255;
+    b[5] = ms & 255;
+    b[6] = (b[6] & 0x0f) | 0x70;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    return uuidFormat(b);
+  };
+  const uuidVersion = (text) => {
+    const raw = String(text === undefined || text === null ? "" : text).trim().toLowerCase();
+    if (raw === "00000000-0000-0000-0000-000000000000") return 0;
+    const m = /^([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$/.exec(raw);
+    if (!m) return -1;
+    if (!"89ab".includes(m[4][0])) return -1;
+    return parseInt(m[3][0], 16);
+  };
+
+  const csvParse = (text) => {
+    const src = String(text === undefined || text === null ? "" : text);
+    const rows = [];
+    if (src === "") return rows;
+    let row = [], field = "", i = 0, quoted = false;
+    while (i < src.length) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { field += '"'; i += 2; continue; }
+          quoted = false; i++; continue;
+        }
+        field += ch; i++; continue;
+      }
+      if (ch === '"' && field === "") { quoted = true; i++; continue; }
+      if (ch === ",") { row.push(field); field = ""; i++; continue; }
+      if (ch === "\r") { i++; continue; }
+      if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; i++; continue; }
+      field += ch; i++;
+    }
+    if (field !== "" || row.length > 0) { row.push(field); rows.push(row); }
+    return rows;
+  };
+  const csvField = (v) => {
+    const s = v === null || v === undefined ? "" : fmt(v);
+    return /[",\n\r]/.test(s) ? '"' + s.split('"').join('""') + '"' : s;
+  };
+  const csvLine = (fields) => (Array.isArray(fields) ? fields : []).map(csvField).join(",");
   const structs = new Map();
   METHOD_TABLE.clear();
   TRAIT_IMPLS.clear();
@@ -1847,6 +1910,40 @@ export function run(src, opts = {}) {
       split: (text, pattern, flags) => String(text).split(rxMake(pattern, flags, false)),
       replace: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, false), String(replacement)),
       replace_all: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, true), String(replacement)),
+    },
+    uuid: {
+      v4: () => uuidV4(),
+      v7: () => uuidV7(),
+      nil: () => "00000000-0000-0000-0000-000000000000",
+      is_valid: (text) => uuidVersion(text) >= 0,
+      version: (text) => uuidVersion(text),
+    },
+    csv: {
+      parse: (text) => csvParse(text),
+      parse_line: (text) => {
+        const rows = csvParse(text);
+        return rows.length ? rows[0] : [];
+      },
+      records: (text) => {
+        const rows = csvParse(text);
+        if (!rows.length) return [];
+        const head = rows[0].map((h) => String(h));
+        return rows.slice(1).map((r) => {
+          const m = new Map();
+          head.forEach((h, i) => m.set(h, i < r.length ? r[i] : ""));
+          return m;
+        });
+      },
+      stringify: (rows) => (Array.isArray(rows) ? rows.map(csvLine).join("\n") + (rows.length ? "\n" : "") : ""),
+      stringify_line: (fields) => csvLine(fields),
+      stringify_records: (rows) => {
+        const list = Array.isArray(rows) ? rows.filter((r) => r instanceof Map) : [];
+        if (!list.length) return "";
+        const head = [...list[0].keys()].map((k) => String(k));
+        const lines = [csvLine(head)];
+        for (const r of list) lines.push(csvLine(head.map((h) => (r.has(h) ? r.get(h) : ""))));
+        return lines.join("\n") + "\n";
+      },
     },
     base64: {
       encode: (text) => b64Encode(utf8Bytes(text), false),
