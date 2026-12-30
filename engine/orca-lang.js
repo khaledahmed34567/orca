@@ -1773,6 +1773,64 @@ export function run(src, opts = {}) {
       floor: (n) => Math.floor(un(n)),
       ceil: (n) => Math.ceil(un(n)),
       round: (n) => Math.round(un(n)),
+      PI: new Fl(Math.PI),
+      E: new Fl(Math.E),
+      trunc: (n) => Math.trunc(un(n)),
+      sign: (n) => Math.sign(un(n)),
+      fract: (n) => new Fl(un(n) - Math.trunc(un(n))),
+      clamp: (n, lo, hi) => Math.min(Math.max(Math.trunc(un(n)), Math.trunc(un(lo))), Math.trunc(un(hi))),
+      /* the remainder with the sign of the divisor, the way -1 mod 3 is 2 */
+      mod: (a, b) => {
+        const d = Math.trunc(un(b)), x = Math.trunc(un(a));
+        if (d === 0) throw new OrcaError("E9003", "math.mod needs a divisor that is not 0", 0);
+        return ((x % d) + d) % d;
+      },
+      gcd: (a, b) => {
+        let x = Math.abs(Math.trunc(un(a))), y = Math.abs(Math.trunc(un(b)));
+        while (y) { const t = x % y; x = y; y = t; }
+        return x;
+      },
+      lcm: (a, b) => {
+        const x = Math.abs(Math.trunc(un(a))), y = Math.abs(Math.trunc(un(b)));
+        if (x === 0 || y === 0) return 0;
+        let p = x, q = y;
+        while (q) { const t = p % q; p = q; q = t; }
+        return (x / p) * y;
+      },
+      factorial: (n) => {
+        const k = Math.trunc(un(n));
+        if (k < 0) throw new OrcaError("E9003", "math.factorial needs a number that is not negative", 0);
+        if (k > 170) throw new OrcaError("E9003", "math.factorial is too large for a Float past 170", 0);
+        let acc = 1;
+        for (let i = 2; i <= k; i++) acc *= i;
+        return acc;
+      },
+      is_prime: (n) => {
+        const k = Math.trunc(un(n));
+        if (k < 2) return false;
+        if (k % 2 === 0) return k === 2;
+        for (let i = 3; i * i <= k; i += 2) if (k % i === 0) return false;
+        return true;
+      },
+      log: (n) => new Fl(Math.log(un(n))),
+      log2: (n) => new Fl(Math.log2(un(n))),
+      log10: (n) => new Fl(Math.log10(un(n))),
+      exp: (n) => new Fl(Math.exp(un(n))),
+      sin: (n) => new Fl(Math.sin(un(n))),
+      cos: (n) => new Fl(Math.cos(un(n))),
+      tan: (n) => new Fl(Math.tan(un(n))),
+      asin: (n) => new Fl(Math.asin(un(n))),
+      acos: (n) => new Fl(Math.acos(un(n))),
+      atan: (n) => new Fl(Math.atan(un(n))),
+      atan2: (y, x) => new Fl(Math.atan2(un(y), un(x))),
+      to_radians: (deg) => new Fl(un(deg) * Math.PI / 180),
+      to_degrees: (rad) => new Fl(un(rad) * 180 / Math.PI),
+      hypot: (a, b) => new Fl(Math.hypot(un(a), un(b))),
+      round_to: (n, digits) => {
+        const d = Math.trunc(un(digits === undefined ? 0 : digits));
+        const f = Math.pow(10, d);
+        return new Fl(Math.round(un(n) * f) / f);
+      },
     },
 
     crypto: {

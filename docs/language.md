@@ -155,6 +155,18 @@ A `DateTime` is a moment with an optional zone. `dt.format(pattern)` and
 `time.to_zone` takes an IANA name such as `"Africa/Cairo"`; an unknown name is
 `E9003`.
 
+### `std.math`
+
+`math.PI` and `math.E`; `math.abs`, `math.min`, `math.max`, `math.sqrt`, `math.pow`,
+`math.floor`, `math.ceil`, `math.round`; and `math.trunc(n) -> Int`,
+`math.sign(n) -> Int`, `math.fract(n) -> Float`, `math.clamp(n, lo, hi) -> Int`,
+`math.mod(a, b) -> Int` (the remainder with the divisor's sign, so `math.mod(-1, 3)`
+is `2`), `math.gcd(a, b) -> Int`, `math.lcm(a, b) -> Int`,
+`math.factorial(n) -> Int`, `math.is_prime(n) -> Bool`, `math.log`, `math.log2`,
+`math.log10`, `math.exp`, `math.sin`, `math.cos`, `math.tan`, `math.asin`,
+`math.acos`, `math.atan`, `math.atan2(y, x)` (radians), `math.to_radians(deg)`,
+`math.to_degrees(rad)`, `math.hypot(a, b)` and `math.round_to(n, digits) -> Float`.
+
 ### Changed in 1.0
 
 - `time.now()` returned a fixed string's worth of data (`2026-12-30 19:02`) and
