@@ -137,7 +137,29 @@ test "adds"
 `json.merge(base, extra) -> Map` (deep, `extra` wins) and `json.clone(value) -> Any`
 (a deep copy of the maps and lists).
 
+### `std.time`
+
+`time.now() -> DateTime`, `time.instant() -> Instant` (`instant.ms()`),
+`time.unix_ms() -> Int`, `time.unix() -> Int`, `time.from_unix_ms(ms) -> DateTime`,
+`time.from_unix(sec) -> DateTime`, `time.parse(text, format = "%Y-%m-%d") -> Result<DateTime, String>`,
+`time.format(dt, format = "%Y-%m-%d %H:%M:%S") -> String`, `time.parts(dt) -> Map`
+(`year`, `month`, `day`, `hour`, `minute`, `second`, `weekday` with Sunday as 0, `ms`),
+`time.add_ms(dt, ms) -> DateTime`, `time.add_days(dt, days) -> DateTime`,
+`time.diff_ms(a, b) -> Int`, `time.is_leap_year(year) -> Bool`,
+`time.days_in_month(year, month) -> Int`, `time.to_zone(dt, zone) -> DateTime`,
+`time.utc(dt) -> DateTime` and `time.sleep(ms)`.
+
+A `DateTime` is a moment with an optional zone. `dt.format(pattern)` and
+`dt.in_zone(zone).format(pattern)` work on it directly, and a `DateTime` prints as
+`%Y-%m-%d %H:%M:%S`. Patterns: `%Y %y %m %d %H %M %S %F %T %A %a %B %b %z %%`.
+`time.to_zone` takes an IANA name such as `"Africa/Cairo"`; an unknown name is
+`E9003`.
+
 ### Changed in 1.0
+
+- `time.now()` returned a fixed string's worth of data (`2026-12-30 19:02`) and
+  `time.instant().ms()` returned `0`. Both read the real clock now, so a program
+  that asks the time gets the time.
 
 - `crypto.hmac_sha256(key, msg)` was hashing `msg` alone and ignoring `key`. It is a
   real HMAC-SHA256 now, so the key changes the digest and it no longer equals
