@@ -1149,10 +1149,15 @@ export function run(src, opts = {}) {
   const limit = opts.maxSteps || 4e6;
   const tick = () => { if (++steps > limit) throw new OrcaError("E9001", "the program ran too long", 0); };
 
-  const globals = new Env();
+  /* a session keeps one set of globals, one memory file system and one db
+     across calls, which is what a REPL needs; a plain run gets fresh ones */
+  const session = opts.session || null;
+  const globals = (session && session.globals) || new Env();
+  let lastValue;
+  let lastWasExpr = false;
   /* An in-memory stand-in for the file system: the page has no disk, but the
      lessons' shape (write, append, read, missing file) still holds. */
-  const MEMFS = new Map();
+  const MEMFS = (session && session.memfs) || new Map();
   const fromJson = (v) => {
     if (Array.isArray(v)) return v.map(fromJson);
     if (v && typeof v === "object") { const m = new Map(); for (const [k, x] of Object.entries(v)) m.set(k, fromJson(x)); return m; }
@@ -1821,7 +1826,7 @@ export function run(src, opts = {}) {
      The same calls run in two places: in the browser they go to localStorage,
      on the server they go to the shared store. A row is a plain map, a table
      is a name, and every call returns a Result. */
-  const DB_STORE = new Map();
+  const DB_STORE = (session && session.db) || new Map();
   const dbKey = (project, table) => project + "/" + table;
   const dbLoad = (project, table) => {
     const k = dbKey(project, table);
@@ -2323,6 +2328,8 @@ export function run(src, opts = {}) {
   };
   for (const [nsName, nsObj] of Object.entries(STDLIB)) globals.define(nsName, nsObj);
   for (const [nsName, nsObj] of Object.entries(DSNS)) globals.define(nsName, nsObj);
+  /* what the language itself put there, so a REPL can list only what the user wrote */
+  if (session && !session.builtins) session.builtins = new Set(globals.vars.keys());
 
   const typeName = (v) => v instanceof Fl ? "Float" : v === null ? "None" : typeof v === "number" ? (Number.isInteger(v) ? "Int" : "Float") : typeof v === "string" ? "Str" : typeof v === "boolean" ? "Bool" : Array.isArray(v) ? "List" : v instanceof Map ? "Map" : v instanceof Result ? "Result" : v instanceof Set ? "Set" : v && v.__ds ? v.__ds : "Any";
 
@@ -3365,6 +3372,8 @@ export function run(src, opts = {}) {
       if (st && ["fn", "struct", "enum", "impl", "const"].includes(st.k)) continue;
       const r = execStmt(st, globals);
       if (r && r.signal === "return") break;
+      lastWasExpr = Boolean(st && st.k === "expr");
+      if (lastWasExpr) lastValue = r;
     }
     /* test blocks stay quiet in a normal run; `orca test` asks for the summary */
     if (TESTS.length) {
@@ -3376,7 +3385,14 @@ export function run(src, opts = {}) {
         return { ok: false, out, error: { code: "E9000", message: `test "${failed[0].name}" failed: ${failed[0].message}`, line: null } };
       }
     }
-    return { ok: true, out, error: null };
+    if (session) {
+      session.globals = globals;
+      session.memfs = MEMFS;
+      session.db = DB_STORE;
+    }
+    const result = { ok: true, out, error: null };
+    if (lastWasExpr) result.value = lastValue === undefined ? null : lastValue;
+    return result;
   } catch (e) {
     if (e instanceof OrcaError) return { ok: false, out, error: { code: e.code, message: e.message, line: e.line || null, col: e.col || null, len: e.len || null, suggestion: e.suggestion || null } };
     if (e && e[PROPAGATE]) return { ok: false, out, error: { code: "E1401", message: `an error was propagated with ? but main does not return Result: ${fmt(e[PROPAGATE])}`, line: null } };
@@ -4054,4 +4070,24 @@ export function format(src, opts = {}) {
   return lines.length ? lines.join("\n") + "\n" : "";
 }
 
-if (typeof window !== "undefined") window.OrcaLang = { run, formatError, formatErrorHtml, errorReport, explainError, format, tokenize, lint };
+/* one session for a REPL: the names, the files and the tables survive a line */
+export function createSession() {
+  const session = { globals: null, memfs: new Map(), db: new Map(), history: [] };
+  return {
+    run(src, runOpts = {}) {
+      const result = run(src, Object.assign({}, runOpts, { session }));
+      session.history.push(String(src));
+      return result;
+    },
+    /* the names the program itself declared, in the order they were defined */
+    names() {
+      if (!session.globals) return [];
+      const builtins = session.builtins || new Set();
+      return [...session.globals.vars.keys()].filter((k) => !String(k).startsWith("__") && !builtins.has(k));
+    },
+    reset() { session.globals = null; session.memfs.clear(); session.db.clear(); session.history.length = 0; },
+    get session() { return session; },
+  };
+}
+
+if (typeof window !== "undefined") window.OrcaLang = { run, createSession, formatError, formatErrorHtml, errorReport, explainError, format, tokenize, lint };

@@ -28,8 +28,13 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 const [cmd, file] = positional;
+if (cmd === "repl") {
+  const { startRepl } = await import("./repl.mjs");
+  await startRepl(flags);
+  process.exit(0);
+}
 if (!cmd || !file) {
-  console.error("usage: orca run|test|check|lint <file.orca> | orca fmt [--check] <file.orca> | use - for stdin  [--lang ar|en]");
+  console.error("usage: orca run|test|check|lint <file.orca> | orca fmt [--check] <file.orca> | orca repl | use - for stdin  [--lang ar|en]");
   process.exit(2);
 }
 const label = file === "-" ? "<stdin>" : file;
