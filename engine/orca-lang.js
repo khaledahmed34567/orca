@@ -2175,6 +2175,169 @@ export function run(src, opts = {}) {
     return lines.join("\n");
   };
 
+  /* ---- std.semver: versions and the ranges people write for them ---- */
+  const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+  const semverParse = (text) => {
+    const raw = String(text === undefined || text === null ? "" : text).trim();
+    const m = SEMVER_RE.exec(raw);
+    if (!m) return null;
+    return {
+      major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]),
+      pre: m[4] ? m[4].split(".") : [],
+      build: m[5] ? m[5].split(".") : [],
+    };
+  };
+  const semverMap = (v) => new Map([
+    ["major", v.major], ["minor", v.minor], ["patch", v.patch],
+    ["prerelease", v.pre.map((x) => (/^\d+$/.test(x) ? Number(x) : x))],
+    ["build", v.build],
+  ]);
+  const semverCmpPre = (a, b) => {
+    if (!a.length && !b.length) return 0;
+    if (!a.length) return 1;
+    if (!b.length) return -1;
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++) {
+      const x = a[i], y = b[i];
+      if (x === undefined) return -1;
+      if (y === undefined) return 1;
+      const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+      if (xn && yn) { const d = Number(x) - Number(y); if (d) return d < 0 ? -1 : 1; }
+      else if (xn) return -1;
+      else if (yn) return 1;
+      else { const d = x < y ? -1 : x > y ? 1 : 0; if (d) return d; }
+    }
+    return 0;
+  };
+  const semverCmp = (a, b) => {
+    for (const k of ["major", "minor", "patch"]) {
+      const d = a[k] - b[k];
+      if (d) return d < 0 ? -1 : 1;
+    }
+    return semverCmpPre(a.pre, b.pre);
+  };
+  const semverVer = (nums, pre) => ({
+    major: nums[0] === undefined || nums[0] === null ? 0 : nums[0],
+    minor: nums[1] === undefined || nums[1] === null ? 0 : nums[1],
+    patch: nums[2] === undefined || nums[2] === null ? 0 : nums[2],
+    pre: pre ? pre.split(".") : [],
+    build: [],
+  });
+  const semverComparator = (raw) => {
+    let text = String(raw).trim();
+    if (!text) return [];
+    if (text === "*" || text === "x" || text === "X") return [];
+    const m = /^(\^|~|>=|<=|>|<|=)?\s*(.*)$/.exec(text);
+    const op = m[1] || "";
+    let rest = (m[2] || "").trim();
+    if (rest === "*" || rest === "x" || rest === "X") return [];
+    rest = rest.replace(/\+[0-9A-Za-z.-]+$/, "");
+    let pre = "";
+    const dash = rest.indexOf("-");
+    if (dash >= 0) { pre = rest.slice(dash + 1); rest = rest.slice(0, dash); }
+    const parts = rest.split(".");
+    if (parts.length > 3) return null;
+    const nums = [];
+    for (const piece of parts) {
+      if (piece === "x" || piece === "X" || piece === "*") { nums.push(null); continue; }
+      if (!/^\d+$/.test(piece)) return null;
+      nums.push(Number(piece));
+    }
+    if (op === "^") return semverCaret(nums, pre);
+    if (op === "~") return semverTilde(nums, pre);
+    const wild = nums.findIndex((n) => n === null);
+    if (wild === -1) return [{ op: op || "=", ver: semverVer(nums, pre) }];
+    if (op === "" || op === "=") {
+      const head = nums.slice(0, wild);
+      if (!head.length) return [];
+      const low = semverVer(head.concat([0, 0]), null);
+      const high = semverVer(head.slice(0, -1).concat([head[head.length - 1] + 1]), null);
+      return [{ op: ">=", ver: low }, { op: "<", ver: high }];
+    }
+    return [{ op, ver: semverVer(nums.map((n) => (n === null ? 0 : n)), pre) }];
+  };
+  const semverCaret = (nums, pre) => {
+    const ma = nums[0] === null || nums[0] === undefined ? 0 : nums[0];
+    const mi = nums[1] === null || nums[1] === undefined ? 0 : nums[1];
+    const pa = nums[2] === null || nums[2] === undefined ? 0 : nums[2];
+    const low = semverVer([ma, mi, pa], pre);
+    const high = ma > 0 ? semverVer([ma + 1], null)
+      : mi > 0 ? semverVer([0, mi + 1], null)
+        : semverVer([0, 0, pa + 1], null);
+    return [{ op: ">=", ver: low }, { op: "<", ver: high }];
+  };
+  const semverTilde = (nums, pre) => {
+    const filled = nums.map((n) => (n === null ? 0 : n));
+    const low = semverVer(filled, pre);
+    const high = nums.length > 1 && nums[1] !== null
+      ? semverVer([low.major, low.minor + 1], null)
+      : semverVer([low.major + 1], null);
+    return [{ op: ">=", ver: low }, { op: "<", ver: high }];
+  };
+  const semverHold = (d, op) => (op === "=" ? d === 0 : op === ">" ? d > 0 : op === ">=" ? d >= 0 : op === "<" ? d < 0 : op === "<=" ? d <= 0 : false);
+  const semverSatisfies = (versionText, rangeText) => {
+    const v = semverParse(versionText);
+    if (!v) return null;
+    const range = String(rangeText === undefined || rangeText === null ? "" : rangeText).trim();
+    if (!range) return null;
+    for (const alt of range.split("||")) {
+      const comps = alt.trim().split(/\s+/).filter(Boolean);
+      if (!comps.length) continue;
+      let ok = true;
+      for (const comp of comps) {
+        const cons = semverComparator(comp);
+        if (cons === null) return null;
+        for (const { op, ver } of cons) {
+          if (!semverHold(semverCmp(v, ver), op)) { ok = false; break; }
+        }
+        if (!ok) break;
+      }
+      if (ok) return true;
+    }
+    return false;
+  };
+  const semverNeed = (text, what) => {
+    const v = semverParse(text);
+    if (!v) throw new OrcaError("E9002", `${what}: "${String(text === undefined || text === null ? "" : text)}" is not a version`, 0);
+    return v;
+  };
+
+  /* ---- std.glob: the shell's wildcards, without the shell ---- */
+  const globCache = new Map();
+  const globRegex = (pattern) => {
+    const p = String(pattern === undefined || pattern === null ? "" : pattern);
+    const hit = globCache.get(p);
+    if (hit) return hit;
+    let out = "", i = 0;
+    while (i < p.length) {
+      const c = p[i];
+      if (c === "*") {
+        if (p[i + 1] === "*") {
+          if (p[i + 2] === "/") { out += "(?:.*/)?"; i += 3; }
+          else { out += ".*"; i += 2; }
+        } else { out += "[^/]*"; i++; }
+      } else if (c === "?") { out += "[^/]"; i++; }
+      else if (c === "[") {
+        const end = p.indexOf("]", i + 1);
+        if (end < 0) { out += "\\["; i++; }
+        else {
+          let body = p.slice(i + 1, end);
+          let neg = false;
+          if (body[0] === "!" || body[0] === "^") { neg = true; body = body.slice(1); }
+          body = body.replace(/\\/g, "\\\\").replace(/\^/g, "\\^");
+          out += "[" + (neg ? "^" : "") + body + "]";
+          i = end + 1;
+        }
+      } else if ("\\^$.|+(){}".includes(c)) { out += "\\" + c; i++; }
+      else { out += c; i++; }
+    }
+    const re = new RegExp("^" + out + "$", "u");
+    if (globCache.size > 200) globCache.clear();
+    globCache.set(p, re);
+    return re;
+  };
+  const globMatch = (pattern, text) => globRegex(pattern).test(String(text === undefined || text === null ? "" : text));
+
   const STDLIB = {
     fs: {
       write_text: (p, t) => { MEMFS.set(String(p), String(t)); return new Result(true, null); },
@@ -2600,6 +2763,34 @@ export function run(src, opts = {}) {
       lines: (a, b) => diffOps(a, b).map(diffOpMap),
       unified: (a, b, context) => diffUnified(a, b, context),
       equal: (a, b) => String(a === undefined || a === null ? "" : a) === String(b === undefined || b === null ? "" : b),
+    },
+    semver: {
+      parse: (t) => {
+        const v = semverParse(t);
+        return v ? new Result(true, semverMap(v)) : new Result(false, `not a version: "${String(t === undefined || t === null ? "" : t).trim()}"`);
+      },
+      is_valid: (t) => semverParse(t) !== null,
+      compare: (a, b) => semverCmp(semverNeed(a, "semver.compare"), semverNeed(b, "semver.compare")),
+      satisfies: (v, range) => {
+        const answer = semverSatisfies(v, range);
+        if (answer === null) semverNeed(v, "semver.satisfies");
+        if (answer === null) throw new OrcaError("E9002", `semver.satisfies: "${String(range)}" is not a range`, 0);
+        return answer;
+      },
+      bump: (v, part) => {
+        const ver = semverParse(v);
+        if (!ver) return new Result(false, `not a version: "${String(v === undefined || v === null ? "" : v).trim()}"`);
+        const which = String(part === undefined || part === null ? "patch" : part).toLowerCase();
+        if (which === "major") return new Result(true, `${ver.major + 1}.0.0`);
+        if (which === "minor") return new Result(true, `${ver.major}.${ver.minor + 1}.0`);
+        if (which === "patch") return new Result(true, `${ver.major}.${ver.minor}.${ver.patch + 1}`);
+        return new Result(false, `unknown part "${which}"; use major, minor or patch`);
+      },
+    },
+    glob: {
+      match: (pattern, text) => globMatch(pattern, text),
+      is_glob: (text) => /[*?\[]/.test(String(text === undefined || text === null ? "" : text)),
+      filter: (pattern, list) => (Array.isArray(list) ? list.filter((x) => globMatch(pattern, x)) : []),
     },
   };
   const fieldsText = (opts) => {

@@ -187,7 +187,8 @@ sentences.
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `hash`, `rand`, `url`,
-`case`, `duration`, `diff`, `http`, `log`, `time`, `apex` and `bridge`.
+`case`, `duration`, `diff`, `semver`, `glob`, `http`, `log`, `time`, `apex` and
+`bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -363,6 +364,29 @@ change as a unified diff (`--- a`, `+++ b`, `@@ -1,3 +1,3 @@`), with `context` u
 lines around each change; changes further apart than that get their own hunk, and two
 equal texts answer `""`. `diff.equal(a, b) -> Bool` says whether the texts are the same.
 Lines are split on `\n` alone, so a text ending in a newline has an empty last line.
+
+### `std.semver`
+
+`semver.parse(text) -> Result<Map, String>` reads a semantic version into `major`,
+`minor`, `patch`, `prerelease` and `build`, and `semver.is_valid(text) -> Bool` says
+whether the text is one. `semver.compare(a, b) -> Int` answers `-1`, `0` or `1` in
+semver order, so `1.0.0-alpha` comes before `1.0.0` and `beta.2` before `beta.11`.
+`semver.satisfies(version, range) -> Bool` takes `1.2.3`, `=1.2.3`, `>`, `>=`, `<`, `<=`,
+`^1.2.3`, `~1.2.3`, `1.2.x`, `1.x` and `*`, several of them separated by spaces to mean
+"and", and `||` to mean "or". `semver.bump(version, part) -> Result<String, String>`
+moves `major`, `minor` or `patch` up one and drops what sat below it. `compare` and
+`satisfies` stop with an error when the text is not a version or the range cannot be
+read, so a version that came from a file goes through `semver.parse` or `semver.is_valid`
+first.
+
+### `std.glob`
+
+`glob.match(pattern, text) -> Bool` matches a path against a shell pattern: `*` is any run
+of characters inside one path segment, `**` crosses segments, `**/` may match nothing at
+all, `?` is one character that is not `/`, `[abc]` and `[a-z]` are sets, `[!abc]` is the
+opposite of a set, and every other character stands for itself. `glob.is_glob(text) -> Bool`
+says whether the text holds a wildcard, and `glob.filter(pattern, list) -> List` keeps the
+items that match.
 
 ### Changed in 1.0
 
