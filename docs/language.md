@@ -138,6 +138,9 @@ node cli/orca.mjs check examples/hello.orca    # parse only
 node cli/orca.mjs fmt  examples/hello.orca     # rewrite it in the house style
 node cli/orca.mjs lint examples/library.orca   # look for the usual mistakes
 node cli/orca.mjs repl                         # a line at a time
+node cli/orca.mjs new my-app                   # a folder ready to run and test
+node cli/orca.mjs doc examples/ports.orca      # its comments as a page
+node cli/orca.mjs explain E1301                # what an error code means
 node tools/bench.mjs --against eb3087e         # the numbers behind a change
 ```
 
@@ -182,6 +185,191 @@ hello.orca:2:5: error E1301: "coutn" is not defined
 `formatError(error, source, { file, lang })` returns it as a string, for a tool that
 wants to show it somewhere else, and `explainError(error, lang)` returns just the two
 sentences.
+
+## New in 0.2
+
+Every program in this section runs, and `tests/v02-tests.mjs` checks each line of it.
+
+### Lists and maps written in one line
+
+```orca
+let squares = [x * x for x in 1..5]                   # [1, 4, 9, 16, 25]
+let even = [x for x in squares if x.is_even()]        # [4, 16]
+let sizes = {w: w.len() for w in ["to", "orca"]}      # {to: 2, orca: 4}
+let all = [0, ...squares, 99]                         # spread a list into a list
+let config = {...defaults, "port": 8080}              # and a map into a map
+```
+
+Several `for` parts may follow each other, and a later one may use the names of the
+earlier ones. The names stay inside the brackets. In a map, `{name: 1}` is the key
+`"name"`; a key that has to be worked out goes in brackets: `{[name]: 1}`.
+
+### Taking values apart, and swapping them
+
+```orca
+let [first, second, ...rest] = [1, 2, 3, 4]
+a, b = b, a                   # the right side is worked out before anything changes
+xs[0], xs[-1] = xs[-1], xs[0]
+```
+
+A list with a different number of items is `E1211`, never a silent `none`.
+
+### Counting
+
+```orca
+repeat 3
+    say "again"
+
+for i in 10..0 by -5          # 10, 5, 0
+    say i
+say 0..1 by 0.25              # [0.0, 0.25, 0.5, 0.75, 1.0]
+
+let xs = [1, 2, 3, 4, 5]
+say xs[-1]                    # 5
+say xs[2..], xs[..1]          # [3, 4, 5][1, 2]
+say xs[0..4 by 2]             # [1, 3, 5]
+```
+
+### A copy with a change
+
+```orca
+let moved = point with {x = 5}      # point is as it was
+```
+
+`with` works on a struct and on a map. A field the struct does not have is `E1507`, and a
+private field is `E1206`.
+
+### Operators for your own types
+
+A method with the right name gives a struct its operator:
+
+| operator | method | | operator | method |
+|---|---|---|---|---|
+| `+` | `add` | | `**` | `pow` |
+| `-` | `sub` | | `-x` | `neg` |
+| `*` | `mul` | | `==` `!=` | `eq` |
+| `/` | `div` | | `<` `<=` `>` `>=` | `cmp`, below 0, 0 or above 0 |
+| `//` | `floor_div` | | `say`, `"${x}"` | `to_string` |
+| `%` | `rem` | | | |
+
+```orca
+impl Vec
+    fn add(self, other: Vec) -> Vec = Vec(self.x + other.x, self.y + other.y)
+    fn to_string(self) -> String = "<${self.x}, ${self.y}>"
+
+say Vec(1, 2) + Vec(3, 4)     # <4, 6>
+```
+
+Two structs of one type are equal when their fields are, with no method at all. An
+operator the type does not have is `E1304`, and the message names the method to write.
+
+### Functions that meet
+
+```orca
+let clean = trim_it >> lower_it                 # first one, then the other
+say names |> .sorted() |> .join(", ")           # the value is the receiver
+say scores |> filter(|s| s >= 60) |> take(3)    # no function take: the list's own runs
+say 1 |> subtract(10, _)                        # _ says where the value goes
+```
+
+### Text
+
+`"""` opens a text block. The first empty line, the closing line and the spaces that every
+line shares are dropped, so the block can sit at the depth of the code around it. Quotes
+need no escape, and `${...}` works.
+
+A value takes a format after a colon:
+
+| written | 1234.5 or 7 | meaning |
+|---|---|---|
+| `${x:.2f}` | `1234.50` | two decimals |
+| `${x:,.0f}` | `1,235` | commas |
+| `${n:03}` | `007` | zeros up to a width |
+| `${n:>5}` `${n:<5}` `${n:^5}` | | right, left, middle |
+| `${s:*^9}` | | filled with a character |
+| `${n:+}` | `+7` | always a sign |
+| `${n:x}` `${n:X}` `${n:b}` `${n:o}` | | base 16, 2 and 8 |
+| `${r:.1%}` | | a percentage |
+
+### Whole numbers of any size
+
+`2 ** 100` is `1267650600228229401496703205376`. An `Int` never rounds: past 2^53 it keeps
+every digit, and it goes back to the fast form when it fits.
+
+### `match` and `catch`
+
+```orca
+let n = text.to_int() catch |e| return err("not a number")
+match read(line)
+    ok(row) then
+        rows.push(row)
+        count += 1
+    err(why) then warn "skipped: ", why
+```
+
+An arm may be a block. `ok(x)` and `err(e)` are patterns. After `catch |e|` a statement may
+leave the function or the loop: `return`, `break`, `continue`, `say`.
+
+### `json.decode<T>`
+
+```orca
+let user = json.decode<User>(text)?
+```
+
+The value is checked against the struct, however deep it goes. A field with a default may
+be missing. Anything else is an `err` that names the place:
+`field "team[0].age" should be Int, found Str`.
+
+### `std.random`
+
+`random.seed(n)`, `random.int(lo, hi)`, `random.float()`, `random.bool()`,
+`random.pick(list)`, `random.shuffle(list)`, `random.sample(list, n)`. One seed always gives
+the same numbers, so a program that uses chance can be tested. It is not for keys or
+passwords: those come from `std.crypto`.
+
+### `std.stats`
+
+`mean`, `median`, `mode`, `variance`, `stdev` (of the whole group), `sample_stdev`,
+`percentile(list, p)`, `range`, `histogram(list, bins)`. An empty list is `E9003`.
+
+### `std.table`
+
+`table.show(rows, header)` returns a text table with its columns lined up. Rows are lists,
+or maps and structs whose names become the header.
+
+### New methods
+
+- **Text:** `words`, `title`, `capitalize`, `trim_start`, `trim_end`, `center`, `count`,
+  `truncate`, `slug`, `distance`, `tally`, `is_digit`, `is_alpha`, `is_upper`, `is_lower`,
+  `is_empty`, `remove_prefix`, `remove_suffix`.
+- **List:** `window`, `pairs`, `group_by`, `tally`, `partition`, `take_while`, `drop_while`,
+  `scan`, `flat_map`, `each`, `min_by`, `max_by`, `average`, `product`, `none_of`, `to_map`,
+  `zip_with`, `without`, `rotate`, `transpose`.
+- **Map:** `map_values`, `filter`, `update(key, first, fn)`, `invert`, `sort_by_value`,
+  `sort_by_key`, `find_key`, `items`.
+- **Number:** `to_hex`, `to_bin`, `digits`, `is_prime`, `is_between`.
+- **Result:** `map`, `and_then`, `map_err`, `or_else`.
+
+A function of your own with the same name still comes first.
+
+### New commands
+
+`orca new <name>` starts a project, `orca doc <file>` turns the comments above your
+declarations into a Markdown page, `orca explain <code>` says what an error means, and
+`orca version` prints the version.
+
+### Mistakes put right in 0.2
+
+- `xs[0] += 5` and `m["k"] += 5` wrote `5`. They add now.
+- `a = f()` ran `f` twice when `a` already had a type.
+- `[1] + [2]` gave the text `12`. It is `[1, 2]`.
+- An enum value such as `Rgb(3, 4)` declared as `Rgb(Int, Int)` lost its numbers.
+- `for i, x in xs` gave the wrong place when an item appeared twice.
+- `sort_by` did not sort text, and `not in` did not look at a map's keys.
+- `1 == "1"` was true. Text and numbers are never equal.
+- Arithmetic with `none`, text or `Bool` gave `NaN` or a wrong number. It is `E1304`.
+- A name that began as `none` could not take a value later.
+- `x ?? y` was refused when `x` came from a lookup that had found something.
 
 ## Standard library
 
@@ -302,7 +490,7 @@ repeated slashes), `path.basename(p)`, `path.dirname(p)`, `path.extname(p) -> St
 (`".txt"`, or `""`; `.gitignore` has no extension), `path.stem(p) -> String`,
 `path.is_absolute(p) -> Bool` and `path.split(p) -> List<String>`.
 
-### Changed in 1.0
+### Changed in 0.1
 
 - `env.var(name)` always answered `none` and `env.args()` always answered `[]`. They read
   the host now: a variable that is set comes back, and a program's arguments are its own.

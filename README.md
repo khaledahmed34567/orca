@@ -37,8 +37,22 @@ $ node cli/orca.mjs run examples/hello.orca
 150
 ```
 
-Read the language at **https://www.orca.tabshark.cv** — lessons, a book in
+Read the language at **https://orca.tabshark.cv** — lessons, a book in
 Arabic and English, a playground that runs in the browser, and a project.
+
+## New in 0.2
+
+```orca
+let [host, port] = "10.0.0.5 443".words()
+let sizes = [n * 100 for n in 1..5 if n != 3]
+say "${host:>12} ${sizes.sum():,} bytes, ${2 ** 100}"
+```
+
+Comprehensions, spread, `let [a, ...rest]`, swaps, `repeat`, ranges with `by`, indexes from
+the end, `with` updates, operators on your own structs, `>>`, text blocks, number formats,
+whole numbers of any size, blocks under `then`, `json.decode<T>`, `std.random`,
+`std.stats`, `std.table`, and `orca new`, `doc` and `explain`. The list with examples, and
+the mistakes that were put right, is in [docs/language.md](docs/language.md#new-in-02).
 
 ## Run it
 
@@ -70,6 +84,7 @@ npm test
   `Result`, `?`, `catch`, `mut self`, modules, `match` patterns, test blocks.
 - `tests/conformance-tests.mjs` — the error codes the spec promises
   (`E1401`–`E1509`), each case a complete program with its expected result.
+- `tests/v02-tests.mjs`: everything that arrived with 0.2.
 - `tests/stdlib-tests.mjs` — lists, maps, sets, stacks, queues, deques, heaps,
   trees, graphs, text, math, JSON and `db`.
 
