@@ -5,7 +5,7 @@
   "type": "module",
   "bin": { "orca": "./cli/orca.mjs" },
   "scripts": {
-    "test": "node tests/lang-tests.mjs && node tests/conformance-tests.mjs && node tests/stdlib-tests.mjs && node tests/stdlib-json-tests.mjs && node tests/stdlib-crypto-tests.mjs && node tests/stdlib-time-tests.mjs && node tests/stdlib-math-tests.mjs && node tests/stdlib-regex-tests.mjs && node tests/stdlib-base64-tests.mjs && node tests/stdlib-uuid-tests.mjs && node tests/stdlib-csv-tests.mjs && node tests/stdlib-env-tests.mjs && node tests/stdlib-path-tests.mjs && node tests/project-tests.mjs",
+    "test": "node tests/lang-tests.mjs && node tests/conformance-tests.mjs && node tests/stdlib-tests.mjs && node tests/stdlib-json-tests.mjs && node tests/stdlib-crypto-tests.mjs && node tests/stdlib-time-tests.mjs && node tests/stdlib-math-tests.mjs && node tests/stdlib-regex-tests.mjs && node tests/stdlib-base64-tests.mjs && node tests/stdlib-uuid-tests.mjs && node tests/stdlib-csv-tests.mjs && node tests/stdlib-env-tests.mjs && node tests/stdlib-path-tests.mjs && node tests/errors-tests.mjs && node tests/project-tests.mjs",
     "run": "node cli/orca.mjs run"
   },
   "license": "Apache-2.0",

@@ -129,6 +129,25 @@ test "adds"
 
 `orca test file.orca` runs them and prints one summary line.
 
+## Errors
+
+An error names the file, the line and the column, prints that line with a caret under
+the place at fault, and says what happened and what to do next.
+
+```
+$ node cli/orca.mjs run hello.orca
+hello.orca:2:5: error E1301: "coutn" is not defined
+  2 | say coutn
+    |     ^^^^^
+  what happened: The name "coutn" is used here, and the program never declares it.
+  what to do: Declare it first with let, or fix the spelling. Did you mean "count"?
+```
+
+`orca run --lang ar file.orca` (or `ORCA_LANG=ar`) writes the same block in Arabic.
+`formatError(error, source, { file, lang })` returns it as a string, for a tool that
+wants to show it somewhere else, and `explainError(error, lang)` returns just the two
+sentences.
+
 ## Standard library
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,

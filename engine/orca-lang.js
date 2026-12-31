@@ -30,13 +30,17 @@ const OPS = [
 ];
 
 export class OrcaError extends Error {
-  constructor(code, message, line) {
+  constructor(code, message, line, col) {
     super(message);
     this.code = code;
-    this.line = line;
+    this.line = line || 0;
+    this.col = col || 0;
+    this.len = 0;
+    this.suggestion = null;
   }
   toString() {
-    return `${this.code}: ${this.message}${this.line ? ` (line ${this.line})` : ""}`;
+    const at = this.line ? ` (line ${this.line}${this.col ? `, column ${this.col}` : ""})` : "";
+    return `${this.code}: ${this.message}${at}`;
   }
 }
 
@@ -56,7 +60,7 @@ export function tokenize(src) {
   const handleIndent = () => {
     let width = 0;
     while (i < src.length && (src[i] === " " || src[i] === "\t")) {
-      if (src[i] === "\t") throw new OrcaError("E0004", "a tab in indentation", line);
+      if (src[i] === "\t") throw new OrcaError("E0004", "a tab in indentation", line, col);
       width++; i++; col++;
     }
     if (i >= src.length) return;
@@ -69,7 +73,7 @@ export function tokenize(src) {
         indents.pop();
         push("DEDENT", width);
       }
-      if (width !== indents[indents.length - 1]) throw new OrcaError("E0007", "this indentation matches no open block", line);
+      if (width !== indents[indents.length - 1]) throw new OrcaError("E0007", "this indentation matches no open block", line, col);
     }
   };
 
@@ -124,6 +128,7 @@ export function tokenize(src) {
     }
     if (ch === '"' || ch === "'") {
       const q = ch;
+      const startCol = col;
       let j = i + 1, buf = "";
       const parts = [];
       while (j < src.length && src[j] !== q) {
@@ -141,15 +146,15 @@ export function tokenize(src) {
             if (depth > 0) expr += src[k];
             k++;
           }
-          if (!expr.trim()) throw new OrcaError("E0012", "empty ${} in a string", line);
-          if (depth > 0) throw new OrcaError("E0010", "this ${ is never closed", line);
+          if (!expr.trim()) throw new OrcaError("E0012", "empty ${} in a string", line, startCol);
+          if (depth > 0) throw new OrcaError("E0010", "this ${ is never closed", line, startCol);
           parts.push({ expr });
           j = k; continue;
         }
         if (src[j] === "\n") { line++; }
         buf += src[j]; j++;
       }
-      if (j >= src.length) throw new OrcaError("E0009", "this string is not closed", line);
+      if (j >= src.length) throw new OrcaError("E0009", "this string is not closed", line, startCol);
       if (buf) parts.push({ text: buf });
       push(q === "'" && parts.length === 1 ? "CHAR" : "STRING", { parts }, line);
       col += j - i; i = j + 1; continue;
@@ -163,7 +168,7 @@ export function tokenize(src) {
         if (src[j] === "\n") { line++; }
         buf += src[j]; j++;
       }
-      if (j >= src.length) throw new OrcaError("E0009", "this raw string is not closed", line);
+      if (j >= src.length) throw new OrcaError("E0009", "this raw string is not closed", line, startCol);
       push("STRING", { parts: buf ? [{ text: buf }] : [] }, line);
       col += j - i; i = j + 1; continue;
     }
@@ -186,7 +191,7 @@ export function tokenize(src) {
       push("OP", op);
       i += op.length; col += op.length; continue;
     }
-    throw new OrcaError("E0005", `unexpected character "${ch}"`, line);
+    throw new OrcaError("E0005", `unexpected character "${ch}"`, line, col);
   }
   if (toks.length && toks[toks.length - 1].kind !== "NEWLINE") push("NEWLINE", "\n");
   while (indents.length > 1) { indents.pop(); push("DEDENT", 0); }
@@ -204,8 +209,8 @@ class Parser {
   atKw(v) { return this.at("KW", v); }
   eatOp(v) { if (this.atOp(v)) { this.p++; return true; } return false; }
   eatKw(v) { if (this.atKw(v)) { this.p++; return true; } return false; }
-  expectOp(v) { if (!this.eatOp(v)) throw new OrcaError("E0020", `expected "${v}", found ${JSON.stringify(this.peek().value)}`, this.peek().line); }
-  expectKind(k) { const t = this.next(); if (t.kind !== k) throw new OrcaError("E0020", `expected ${k}, found ${JSON.stringify(t.value)}`, t.line); return t; }
+  expectOp(v) { if (!this.eatOp(v)) throw new OrcaError("E0020", `expected "${v}", found ${JSON.stringify(this.peek().value)}`, this.peek().line, this.peek().col); }
+  expectKind(k) { const t = this.next(); if (t.kind !== k) throw new OrcaError("E0020", `expected ${k}, found ${JSON.stringify(t.value)}`, t.line, t.col); return t; }
   skipNewlines() { while (this.at("NEWLINE")) this.next(); }
 
   /* `@bench`, `@test`, `@inline` — an attribute line in front of a declaration.
@@ -241,7 +246,7 @@ class Parser {
 
   block() {
     this.skipNewlines();
-    if (!this.at("INDENT")) throw new OrcaError("E0022", "a block needs an indented line", this.peek().line);
+    if (!this.at("INDENT")) throw new OrcaError("E0022", "a block needs an indented line", this.peek().line, this.peek().col);
     this.next();
     const body = [];
     this.skipNewlines();
@@ -265,7 +270,7 @@ class Parser {
       if (this.atOp("=")) {
         this.next();
         const value = this.expression();
-        return { k: "assign", target: { k: "id", name: t.value }, value, op: "=", decl: true, line: t.line };
+        return { k: "assign", target: { k: "id", name: t.value }, value, op: "=", decl: true, line: t.line, col: t.col };
       }
       this.p = save;
     }
@@ -288,22 +293,22 @@ class Parser {
         case "task": {
           this.next();
           if (this.atKw("with")) { this.next(); this.expression(); }
-          return { k: "block", body: this.block(), line: t.line };
+          return { k: "block", body: this.block(), line: t.line, col: t.col };
         }
         case "spawn": {
           const nxt = this.peek(1);
           if (nxt && (nxt.kind === "NEWLINE" || nxt.kind === "INDENT")) {
             this.next();
-            return { k: "block", body: this.block(), line: t.line };
+            return { k: "block", body: this.block(), line: t.line, col: t.col };
           }
           this.next();
-          return { k: "expr", value: this.expression(), line: t.line };
+          return { k: "expr", value: this.expression(), line: t.line, col: t.col };
         }
         case "test": {
           this.next();
           let name = "test";
           if (this.at("STRING")) { const sv = this.next(); name = this.stringValue(sv.value); }
-          return { k: "test", name, body: this.block(), line: t.line };
+          return { k: "test", name, body: this.block(), line: t.line, col: t.col };
         }
         case "use": {
           this.next();
@@ -320,7 +325,7 @@ class Parser {
             }
             this.expectOp("}");
           }
-          return { k: "use", path: path.trim(), names, line: t.line };
+          return { k: "use", path: path.trim(), names, line: t.line, col: t.col };
         }
         case "let": {
           this.next();
@@ -335,14 +340,14 @@ class Parser {
             this.expectOp(close);
             this.expectOp("=");
             const value = this.expression();
-            return { k: "letdestr", names, tuple: open === "(", value, line: t.line };
+            return { k: "letdestr", names, tuple: open === "(", value, line: t.line, col: t.col };
           }
           const name = this.expectKind("IDENT");
           let type = null;
           if (this.eatOp(":")) type = this.typeText();
           this.expectOp("=");
           const value = this.expression();
-          return { k: "let", name: name.value, value, line: t.line };
+          return { k: "let", name: name.value, value, line: t.line, col: t.col };
         }
         case "const": {
           this.next();
@@ -350,27 +355,27 @@ class Parser {
           if (this.eatOp(":")) this.typeText();
           this.expectOp("=");
           const value = this.expression();
-          return { k: "const", name: name.value, value, line: t.line };
+          return { k: "const", name: name.value, value, line: t.line, col: t.col };
         }
         case "fn": return this.fnDecl();
         case "if": return this.ifStatement();
         case "while": {
           this.next();
           const cond = this.expression();
-          return { k: "while", cond, body: this.block(), line: t.line };
+          return { k: "while", cond, body: this.block(), line: t.line, col: t.col };
         }
         case "loop": {
           this.next();
-          return { k: "loop", body: this.block(), line: t.line };
+          return { k: "loop", body: this.block(), line: t.line, col: t.col };
         }
-        case "async": { this.next(); if (this.atKw("fn")) return this.fnDecl(); return { k: "block", body: this.block(), line: t.line }; }
-        case "task": { this.next(); return { k: "block", body: this.block(), line: t.line }; }
-        case "spawn": { this.next(); return { k: "expr", value: this.expression(), line: t.line }; }
-        case "await": { this.next(); return { k: "expr", value: this.expression(), line: t.line }; }
-        case "unsafe": { this.next(); return { k: "block", body: this.block(), line: t.line }; }
+        case "async": { this.next(); if (this.atKw("fn")) return this.fnDecl(); return { k: "block", body: this.block(), line: t.line, col: t.col }; }
+        case "task": { this.next(); return { k: "block", body: this.block(), line: t.line, col: t.col }; }
+        case "spawn": { this.next(); return { k: "expr", value: this.expression(), line: t.line, col: t.col }; }
+        case "await": { this.next(); return { k: "expr", value: this.expression(), line: t.line, col: t.col }; }
+        case "unsafe": { this.next(); return { k: "block", body: this.block(), line: t.line, col: t.col }; }
         case "arena": {
           this.next();
-          return { k: "block", body: this.block(), line: t.line };
+          return { k: "block", body: this.block(), line: t.line, col: t.col };
         }
         case "for": {
           this.next();
@@ -379,31 +384,31 @@ class Parser {
           names.push(this.expectKind("IDENT").value);
           while (this.eatOp(",")) names.push(this.expectKind("IDENT").value);
           if (paren) this.expectOp(")");
-          if (!this.eatKw("in")) throw new OrcaError("E0023", 'expected "in" after the loop name', this.peek().line);
+          if (!this.eatKw("in")) throw new OrcaError("E0023", 'expected "in" after the loop name', this.peek().line, this.peek().col);
           const iter = this.expression();
-          return { k: "for", name: names[0], names, iter, body: this.block(), line: t.line };
+          return { k: "for", name: names[0], names, iter, body: this.block(), line: t.line, col: t.col };
         }
-        case "match": return { k: "expr", value: this.matchExpr(), line: t.line };
+        case "match": return { k: "expr", value: this.matchExpr(), line: t.line, col: t.col };
         case "try": {
           this.next();
           const body = this.block();
           let name = null, handler = [];
           if (this.eatKw("catch")) { name = this.at("IDENT") ? this.next().value : null; handler = this.block(); }
-          return { k: "try", body, name, handler, line: t.line };
+          return { k: "try", body, name, handler, line: t.line, col: t.col };
         }
         case "return": {
           this.next();
-          if (this.at("NEWLINE") || this.at("DEDENT") || this.at("EOF")) return { k: "return", value: null, line: t.line };
-          return { k: "return", value: this.expression(), line: t.line };
+          if (this.at("NEWLINE") || this.at("DEDENT") || this.at("EOF")) return { k: "return", value: null, line: t.line, col: t.col };
+          return { k: "return", value: this.expression(), line: t.line, col: t.col };
         }
         case "break": {
           this.next();
           const label = this.at("IDENT") ? this.next().value : null;
-          return { k: "break", label, line: t.line };
+          return { k: "break", label, line: t.line, col: t.col };
         }
-        case "continue": this.next(); return { k: "continue", line: t.line };
-        case "defer": this.next(); return { k: "defer", body: this.statement(), line: t.line };
-        case "pass": this.next(); return { k: "pass", line: t.line };
+        case "continue": this.next(); return { k: "continue", line: t.line, col: t.col };
+        case "defer": this.next(); return { k: "defer", body: this.statement(), line: t.line, col: t.col };
+        case "pass": this.next(); return { k: "pass", line: t.line, col: t.col };
         case "use": case "import": { this.next(); while (!this.at("NEWLINE") && !this.at("EOF")) this.next(); return null; }
         case "struct": return this.structDecl();
         case "enum": case "error": return this.enumDecl(t.value === "error");
@@ -423,7 +428,7 @@ class Parser {
             }
             if (this.at("DEDENT")) this.next();
           }
-          return { k: "trait", name: tname, methods, line: t.line };
+          return { k: "trait", name: tname, methods, line: t.line, col: t.col };
         }
         case "extern": {
           this.next();
@@ -435,20 +440,20 @@ class Parser {
             const lt = this.next();
             lang = lt.kind === "STRING" ? this.stringValue(lt.value) : String(lt.value);
           }
-          return { k: "extern", name: fn.name, params: fn.params, ret: fn.ret, lang, line: t.line };
+          return { k: "extern", name: fn.name, params: fn.params, ret: fn.ret, lang, line: t.line, col: t.col };
         }
         case "type": { this.next(); this.expectKind("IDENT"); this.expectOp("="); this.typeText(); return null; }
-        case "mod": { this.next(); this.expectKind("IDENT"); return { k: "block", body: this.block(), line: t.line }; }
+        case "mod": { this.next(); this.expectKind("IDENT"); return { k: "block", body: this.block(), line: t.line, col: t.col }; }
         case "panic": {
           this.next();
           const value = this.at("NEWLINE") ? null : this.expression();
-          return { k: "panic", value, line: t.line };
+          return { k: "panic", value, line: t.line, col: t.col };
         }
         case "say": case "قول": {
           this.next();
           const values = [this.expression()];
           while (this.eatOp(",")) values.push(this.expression());
-          return { k: "say", values, line: t.line };
+          return { k: "say", values, line: t.line, col: t.col };
         }
       }
     }
@@ -467,7 +472,7 @@ class Parser {
       if (ok && this.atOp("=")) {
         const op = this.next().value;
         const value = this.expression();
-        return { k: "assign", target: { k: "id", name, line: t.line }, op, value, decl: true, line: t.line };
+        return { k: "assign", target: { k: "id", name, line: t.line, col: t.col }, op, value, decl: true, line: t.line, col: t.col };
       }
       this.p = save;
     }
@@ -475,9 +480,9 @@ class Parser {
     if (this.atOp("=") || this.atOp("+=") || this.atOp("-=") || this.atOp("*=") || this.atOp("/=") || this.atOp("%=")) {
       const op = this.next().value;
       const value = this.expression();
-      return { k: "assign", target: expr, op, value, line: t.line };
+      return { k: "assign", target: expr, op, value, line: t.line, col: t.col };
     }
-    return { k: "expr", value: expr, line: t.line };
+    return { k: "expr", value: expr, line: t.line, col: t.col };
   }
 
   typeText() {
@@ -545,20 +550,20 @@ class Parser {
       return this.peek(k).kind === "INDENT";
     })();
     if (!this.atOp("=") && !bodyFollows) {
-      return { k: "fn", name, params, body: [], signatureOnly: true, bounds, ret, line: t.line };
+      return { k: "fn", name, params, body: [], signatureOnly: true, bounds, ret, line: t.line, col: t.col };
     }
     if (this.eatOp("=")) {
       const value = this.expression();
-      return { k: "fn", name, params, body: [{ k: "return", value, line: t.line }], bounds, ret, line: t.line };
+      return { k: "fn", name, params, body: [{ k: "return", value, line: t.line, col: t.col }], bounds, ret, line: t.line, col: t.col };
     }
-    return { k: "fn", name, params, body: this.block(), bounds, ret, line: t.line };
+    return { k: "fn", name, params, body: this.block(), bounds, ret, line: t.line, col: t.col };
   }
 
   branch() {
     const t = this.peek();
     const stmtKw = t.kind === "KW" && ["say", "قول", "let", "const", "return", "for", "while", "if", "match", "break", "continue", "defer", "panic", "pass"].includes(t.value);
     if (stmtKw) return [this.statement()];
-    return [{ k: "expr", value: this.expression(), line: t.line }];
+    return [{ k: "expr", value: this.expression(), line: t.line, col: t.col }];
   }
 
   ifStatement() {
@@ -568,18 +573,18 @@ class Parser {
     if (this.eatKw("then")) {
       then = this.branch();
       if (this.eatKw("else")) alt = this.atKw("if") ? [this.ifStatement()] : this.branch();
-      return { k: "if", cond, then, alt, line: t.line };
+      return { k: "if", cond, then, alt, line: t.line, col: t.col };
     }
     then = this.block();
     if (this.eatKw("else")) alt = this.atKw("if") ? [this.ifStatement()] : this.block();
-    return { k: "if", cond, then, alt, line: t.line };
+    return { k: "if", cond, then, alt, line: t.line, col: t.col };
   }
 
   matchExpr() {
     const t = this.next();
     const subject = this.expression();
     this.skipNewlines();
-    if (!this.at("INDENT")) throw new OrcaError("E0024", "match needs an indented arm list", this.peek().line);
+    if (!this.at("INDENT")) throw new OrcaError("E0024", "match needs an indented arm list", this.peek().line, this.peek().col);
     this.next();
     const arms = [];
     this.skipNewlines();
@@ -587,13 +592,13 @@ class Parser {
       const pat = this.pattern();
       let guard = null;
       if (this.eatKw("if")) guard = this.expression();
-      if (!this.eatKw("then")) throw new OrcaError("E0025", 'expected "then" in a match arm', this.peek().line);
+      if (!this.eatKw("then")) throw new OrcaError("E0025", 'expected "then" in a match arm', this.peek().line, this.peek().col);
       const body = this.branch();
       arms.push({ pat, guard, body });
       this.skipNewlines();
     }
     if (this.at("DEDENT")) this.next();
-    return { k: "match", subject, arms, line: t.line };
+    return { k: "match", subject, arms, line: t.line, col: t.col };
   }
 
   pattern() {
@@ -662,7 +667,7 @@ class Parser {
       if (vname !== t.value) return { k: "variant", name: vname, fields: [] };
       return { k: "bind", name: t.value };
     }
-    throw new OrcaError("E0030", `unexpected token in a pattern: ${JSON.stringify(t.value)}`, t.line);
+    throw new OrcaError("E0030", `unexpected token in a pattern: ${JSON.stringify(t.value)}`, t.line, t.col);
   }
 
   stringValue(v) {
@@ -690,7 +695,7 @@ class Parser {
         let cname = null;
         if (this.eatOp("|")) { cname = this.at("IDENT") ? this.next().value : null; while (this.eatOp(",")) this.next(); this.expectOp("|"); }
         const fallback = this.expression();
-        left = { k: "catch", body: left, name: cname, fallback, line: t.line };
+        left = { k: "catch", body: left, name: cname, fallback, line: t.line, col: t.col };
         continue;
       }
       let op = null;
@@ -703,8 +708,8 @@ class Parser {
       if (op === "not in") { this.next(); this.next(); } else this.next();
       const rightAssoc = op === "**" || op === "??";
       const right = this.expression(rightAssoc ? prec : prec + 1);
-      left = (op === ".." || op === "..<") ? { k: "range", from: left, to: right, exclusive: op === "..<", line: t.line }
-                                           : { k: "bin", op, left, right, line: t.line };
+      left = (op === ".." || op === "..<") ? { k: "range", from: left, to: right, exclusive: op === "..<", line: t.line, col: t.col }
+                                           : { k: "bin", op, left, right, line: t.line, col: t.col };
     }
     if (pipeBlock) { while (this.at("NEWLINE")) this.next(); while (this.at("DEDENT")) this.next(); }
     return left;
@@ -716,19 +721,19 @@ class Parser {
       this.next();
       /* -2 ** 2 is -(2 ** 2): the sign applies to the whole power, not the base. */
       const operand = t.value === "-" ? this.expression(13) : this.unary();
-      return { k: "unary", op: t.value, e: operand, line: t.line };
+      return { k: "unary", op: t.value, e: operand, line: t.line, col: t.col };
     }
-    if (t.kind === "KW" && t.value === "not") { this.next(); return { k: "unary", op: "not", e: this.unary(), line: t.line }; }
+    if (t.kind === "KW" && t.value === "not") { this.next(); return { k: "unary", op: "not", e: this.unary(), line: t.line, col: t.col }; }
     /* `if` as a value: `let label = if c then "a" else "b"`.
        Parsed as a statement once, then wrapped as an expression node. */
     if (t.kind === "KW" && t.value === "if") {
       const st = this.ifStatement();
       const unwrap = (arr) => {
-        if (!arr || !arr.length) return { k: "lit", v: null, line: t.line };
+        if (!arr || !arr.length) return { k: "lit", v: null, line: t.line, col: t.col };
         if (arr.length === 1 && arr[0].k === "expr") return arr[0].value;
-        return { k: "blockexpr", body: arr, line: t.line };
+        return { k: "blockexpr", body: arr, line: t.line, col: t.col };
       };
-      return { k: "ifexpr", cond: st.cond, then: unwrap(st.then), alt: unwrap(st.alt), line: t.line };
+      return { k: "ifexpr", cond: st.cond, then: unwrap(st.then), alt: unwrap(st.alt), line: t.line, col: t.col };
     }
     return this.postfix();
   }
@@ -744,22 +749,22 @@ class Parser {
         const name = (nt.kind === "IDENT" || nt.kind === "KW") ? this.next().value : this.expectKind("IDENT").value;
         if (this.atOp("(")) {
           const { args, named } = this.args();
-          e = { k: "method", obj: e, name, args, named, line: t.line };
-        } else e = { k: "member", obj: e, name, line: t.line };
+          e = { k: "method", obj: e, name, args, named, line: t.line, col: t.col };
+        } else e = { k: "member", obj: e, name, line: t.line, col: t.col };
       } else if (t.kind === "OP" && t.value === "<" && e.k === "id" && this.angleCallAhead()) {
         this.skipAngle();
         continue;
       } else if (t.kind === "OP" && t.value === "(") {
         const { args, named } = this.args();
-        e = { k: "call", fn: e, args, named, line: t.line };
+        e = { k: "call", fn: e, args, named, line: t.line, col: t.col };
       } else if (t.kind === "OP" && t.value === "[") {
         this.next();
         const idx = this.expression();
         this.expectOp("]");
-        e = { k: "index", obj: e, idx, line: t.line };
+        e = { k: "index", obj: e, idx, line: t.line, col: t.col };
       } else if (t.kind === "OP" && t.value === "?") {
         this.next();
-        e = { k: "tryop", value: e, line: t.line };
+        e = { k: "tryop", value: e, line: t.line, col: t.col };
       } else break;
     }
     return e;
@@ -811,8 +816,8 @@ class Parser {
             if (st2) body.push(st2);
             this.skipNewlines();
           }
-          args.push({ k: "lambda", params, body: null, blockBody: body, line: lt.line });
-        } else args.push({ k: "lambda", params, body: this.expression(), line: lt.line });
+          args.push({ k: "lambda", params, body: null, blockBody: body, line: lt.line, col: lt.col });
+        } else args.push({ k: "lambda", params, body: this.expression(), line: lt.line, col: lt.col });
       }
       else args.push(this.expression());
       if (!this.eatOp(",")) break;
@@ -842,13 +847,13 @@ class Parser {
     if (t.kind === "KW" && t.value === "panic") {
       let value = null;
       if (this.atOp("(")) { this.next(); if (!this.atOp(")")) value = this.expression(); this.expectOp(")"); }
-      return { k: "panic", value, line: t.line };
+      return { k: "panic", value, line: t.line, col: t.col };
     }
     if (t.kind === "KW" && t.value === "try") {
       const body = this.block();
       let name = null, handler = [];
       if (!this.atKw("catch")) {
-        throw new OrcaError("E1406", "try needs a catch clause: try ... catch e ...", t.line);
+        throw new OrcaError("E1406", "try needs a catch clause: try ... catch e ...", t.line, t.col);
       }
       if (this.atKw("catch")) {
         this.next();
@@ -857,12 +862,12 @@ class Parser {
         this.skipNewlines();
         handler = this.block();
       }
-      return { k: "tryexpr", body, name, handler, line: t.line };
+      return { k: "tryexpr", body, name, handler, line: t.line, col: t.col };
     }
     /* `Ptr<Int>.alloc(4)` — a pointer type, not a comparison */
     if (t.kind === "IDENT" && t.value === "Ptr" && this.atOp("<")) {
       this.skipAngle();
-      return { k: "ptrtype", line: t.line };
+      return { k: "ptrtype", line: t.line, col: t.col };
     }
     if (t.kind === "OP" && t.value === "|") {
       const params = [];
@@ -874,22 +879,22 @@ class Parser {
       this.expectOp("|");
       if (this.at("NEWLINE") || this.at("INDENT")) {
         const block = this.block();
-        return { k: "lambda", params, body: null, blockBody: block, line: t.line };
+        return { k: "lambda", params, body: null, blockBody: block, line: t.line, col: t.col };
       }
       const body = this.expression();
-      return { k: "lambda", params, body, line: t.line };
+      return { k: "lambda", params, body, line: t.line, col: t.col };
     }
-    if (t.kind === "INT" || t.kind === "FLOAT") return { k: "lit", v: t.value, fl: t.kind === "FLOAT", line: t.line };
-    if (t.kind === "CHAR") return { k: "lit", v: this.stringValue(t.value), line: t.line };
-    if (t.kind === "STRING") return { k: "interp", parts: t.value.parts, line: t.line };
+    if (t.kind === "INT" || t.kind === "FLOAT") return { k: "lit", v: t.value, fl: t.kind === "FLOAT", line: t.line, col: t.col };
+    if (t.kind === "CHAR") return { k: "lit", v: this.stringValue(t.value), line: t.line, col: t.col };
+    if (t.kind === "STRING") return { k: "interp", parts: t.value.parts, line: t.line, col: t.col };
     if (t.kind === "IDENT" && t.value === "set" && this.atOp("{")) {
       this.next();
       const items = [];
       while (!this.atOp("}")) { items.push(this.expression()); if (!this.eatOp(",")) break; }
       this.expectOp("}");
-      return { k: "setlit", items, line: t.line };
+      return { k: "setlit", items, line: t.line, col: t.col };
     }
-    if (t.kind === "IDENT") return { k: "id", name: t.value, line: t.line };
+    if (t.kind === "IDENT") return { k: "id", name: t.value, line: t.line, col: t.col };
     if (t.kind === "KW") {
       if (t.value === "true" || t.value === "false") return { k: "lit", v: t.value === "true" };
       if (t.value === "none") return { k: "lit", v: null };
@@ -899,7 +904,7 @@ class Parser {
       }
       if (t.value === "if") { this.p--; return this.ifExpr(); }
       if (t.value === "match") { this.p--; return this.matchExpr(); }
-      throw new OrcaError("E0026", `"${t.value}" cannot start an expression here`, t.line);
+      throw new OrcaError("E0026", `"${t.value}" cannot start an expression here`, t.line, t.col);
     }
     if (t.kind === "OP" && t.value === "(") {
       const items = [];
@@ -929,17 +934,17 @@ class Parser {
       this.expectOp("}");
       return { k: "map", entries };
     }
-    throw new OrcaError("E0027", `unexpected token ${JSON.stringify(t.value)}`, t.line);
+    throw new OrcaError("E0027", `unexpected token ${JSON.stringify(t.value)}`, t.line, t.col);
   }
 
   ifExpr() {
     const t = this.next(); // if
     const cond = this.expression();
-    if (!this.eatKw("then")) throw new OrcaError("E0028", 'a one-line if needs "then"', this.peek().line);
+    if (!this.eatKw("then")) throw new OrcaError("E0028", 'a one-line if needs "then"', this.peek().line, this.peek().col);
     const then = this.expression();
     let alt = { k: "lit", v: null };
     if (this.eatKw("else")) alt = this.atKw("if") ? this.ifExpr() : this.expression();
-    return { k: "ifexpr", cond, then, alt, line: t.line };
+    return { k: "ifexpr", cond, then, alt, line: t.line, col: t.col };
   }
 
   structDecl() {
@@ -972,7 +977,7 @@ class Parser {
       }
       if (this.at("DEDENT")) this.next();
     }
-    return { k: "struct", name, fields, line: t.line };
+    return { k: "struct", name, fields, line: t.line, col: t.col };
   }
 
   enumDecl(isError) {
@@ -1000,7 +1005,7 @@ class Parser {
       }
       if (this.at("DEDENT")) this.next();
     }
-    return { k: "enum", name, variants, line: t.line };
+    return { k: "enum", name, variants, line: t.line, col: t.col };
   }
 
   implDecl() {
@@ -1028,7 +1033,7 @@ class Parser {
       }
       if (this.at("DEDENT")) this.next();
     }
-    return { k: "impl", target, trait, methods, line: t.line };
+    return { k: "impl", target, trait, methods, line: t.line, col: t.col };
   }
 }
 
@@ -1104,13 +1109,19 @@ class Env {
   get(n) {
     let e = this;
     while (e) { if (e.vars.has(n)) return e.vars.get(n); e = e.parent; }
-    throw new OrcaError("E1301", `"${n}" is not defined`, 0);
+    const err = new OrcaError("E1301", `"${n}" is not defined`, 0);
+    err.len = String(n).length;
+    err.suggestion = closestName(n, this);
+    throw err;
   }
   define(n, v) { this.vars.set(n, v); }
   assign(n, v) {
     let e = this;
     while (e) { if (e.vars.has(n)) { e.vars.set(n, v); return; } e = e.parent; }
-    throw new OrcaError("E1301", `"${n}" is not defined; declare it with let`, 0);
+    const err = new OrcaError("E1301", `"${n}" is not defined; declare it with let`, 0);
+    err.len = String(n).length;
+    err.suggestion = closestName(n, this);
+    throw err;
   }
 }
 
@@ -2692,10 +2703,25 @@ export function run(src, opts = {}) {
       if (fn) return callFunction(fn, args, [], line);
       throw new OrcaError("E1502", `${obj.name} has no associated function "${name}"`, line);
     }
-    throw new OrcaError("E1303", `"${name}" is not a method of ${typeName(obj)}`, line);
+    const miss = new OrcaError("E1303", `"${name}" is not a method of ${typeName(obj)}`, line);
+    miss.len = String(name).length;
+    miss.suggestion = closestFrom(name, [...METHOD_TABLE.keys(), ...BUILTIN_METHODS]);
+    throw miss;
   }
 
   function evalNode(n, env) {
+    try {
+      return evalNodeInner(n, env);
+    } catch (e) {
+      if (e instanceof OrcaError) {
+        if (!e.line) e.line = n.line || 0;
+        if (!e.col) e.col = n.col || 0;
+      }
+      throw e;
+    }
+  }
+
+  function evalNodeInner(n, env) {
     tick();
     switch (n.k) {
       case "lit": return n.fl ? new Fl(n.v) : n.v;
@@ -3343,10 +3369,387 @@ export function run(src, opts = {}) {
     }
     return { ok: true, out, error: null };
   } catch (e) {
-    if (e instanceof OrcaError) return { ok: false, out, error: { code: e.code, message: e.message, line: e.line || null } };
+    if (e instanceof OrcaError) return { ok: false, out, error: { code: e.code, message: e.message, line: e.line || null, col: e.col || null, len: e.len || null, suggestion: e.suggestion || null } };
     if (e && e[PROPAGATE]) return { ok: false, out, error: { code: "E1401", message: `an error was propagated with ? but main does not return Result: ${fmt(e[PROPAGATE])}`, line: null } };
     return { ok: false, out, error: { code: "E9000", message: String(e && e.message ? e.message : e), line: null } };
   }
 }
 
-if (typeof window !== "undefined") window.OrcaLang = { run };
+/* ---------------------------------------------------------------- errors
+   An error carries a code, a line and a column. explain() turns that into two
+   sentences in the reader's language, and formatError() draws the source line
+   with a caret under the place at fault. */
+
+const ERROR_TEXT = {
+  E0004: {
+    en: { what: "This line is indented with a tab.", fix: "Indent with spaces instead: four spaces for each level." },
+    ar: { what: "السطر ده متزحزح بـ Tab.", fix: "استخدم مسافات بدل الـTab: أربع مسافات لكل مستوى." },
+  },
+  E0005: {
+    en: { what: "This character does not mean anything in Orca.", fix: "Remove it, or replace it with the punctuation the line needs." },
+    ar: { what: "الحرف ده مش جزء من لغة أوركا.", fix: "امسحه، أو بدّله بعلامة الترقيم اللي السطر محتاجها." },
+  },
+  E0007: {
+    en: { what: "This line is indented at a depth that matches no open block.", fix: "Line the indentation up with the block it belongs to, four spaces per level." },
+    ar: { what: "زحزحة السطر ده مش مطابقة لأي بلوك مفتوح.", fix: "ظبّط المسافات على البلوك اللي السطر بيتبعه، أربع لكل مستوى." },
+  },
+  E0009: {
+    en: { what: "A string starts here and never ends.", fix: "Close it with the same quote it opened with." },
+    ar: { what: "نص بيبدأ هنا وما بيتقفلش.", fix: "اقفله بنفس علامة التنصيص اللي اتفتح بيها." },
+  },
+  E0010: {
+    en: { what: "An interpolation ${...} inside a string is never closed.", fix: "Add the closing } where the expression ends." },
+    ar: { what: "التعبير ${...} جوه النص ما اتقفلش.", fix: "حط الـ} في آخر التعبير." },
+  },
+  E0012: {
+    en: { what: "An empty ${} interpolation.", fix: "Put an expression between the braces, or remove them." },
+    ar: { what: "تعبير ${} فاضي.", fix: "حط تعبير بين القوسين، أو شيلهم." },
+  },
+  E0013: {
+    en: { what: "The expression inside ${...} does not parse.", fix: "Fix the expression inside the string; it is ordinary Orca code." },
+    ar: { what: "التعبير اللي جوه ${...} مش صحيح.", fix: "صلّح التعبير جوه النص، هو كود أوركا عادي." },
+  },
+  E0020: {
+    en: { what: "The line ends in a different place than the grammar expects.", fix: "Write the token the message names, right where the caret points." },
+    ar: { what: "السطر بينتهي في مكان غير اللي القواعد متوقعاه.", fix: "اكتب الرمز اللي الرسالة بتقوله، بالظبط عند مكان المؤشر." },
+  },
+  E0022: {
+    en: { what: "This line opens a block, but the next line is not indented.", fix: "Indent the body under it by four spaces." },
+    ar: { what: "السطر ده بيفتح بلوك، والسطر اللي بعده مش متزحزح.", fix: "زحزح جسم البلوك تحته بأربع مسافات." },
+  },
+  E0023: {
+    en: { what: "A for loop is missing its \"in\".", fix: "Write it as: for item in items" },
+    ar: { what: "حلقة for ناقصها كلمة in.", fix: "اكتبها كده: for item in items" },
+  },
+  E0024: {
+    en: { what: "match needs its arms on indented lines.", fix: "Indent the arms under the match line." },
+    ar: { what: "match محتاج فروعه في سطور متزحزحة.", fix: "زحزح الفروع تحت سطر match." },
+  },
+  E0025: {
+    en: { what: "A match arm has no \"then\".", fix: "Write each arm as: pattern then result" },
+    ar: { what: "فرع match ناقصه then.", fix: "اكتب كل فرع كده: pattern then result" },
+  },
+  E0026: {
+    en: { what: "This token cannot begin an expression.", fix: "Check what comes before it: an operator may be missing, or a value." },
+    ar: { what: "الرمز ده مايصحّش يبدأ تعبير.", fix: "بص على اللي قبله: ممكن يكون ناقص عامل أو قيمة." },
+  },
+  E0027: {
+    en: { what: "The parser did not expect this token here.", fix: "Check the line before it: a value, a comma or a closing bracket may be missing." },
+    ar: { what: "المحلل مش متوقع الرمز ده هنا.", fix: "راجع السطر اللي قبله: ممكن تكون ناقصة قيمة أو فاصلة أو قوس قافل." },
+  },
+  E0028: {
+    en: { what: "A one-line if needs \"then\".", fix: "Write: if condition then value else other" },
+    ar: { what: "الـif في سطر واحد محتاج then.", fix: "اكتبها: if condition then value else other" },
+  },
+  E0030: {
+    en: { what: "This token cannot be part of a pattern.", fix: "A pattern is a literal, a range, _, a name, or a list or struct shape." },
+    ar: { what: "الرمز ده مايصحّش يكون جزء من نمط.", fix: "النمط بيكون قيمة أو مدى أو _ أو اسم أو شكل list أو struct." },
+  },
+  E1202: {
+    en: { what: "A condition is not a Bool.", fix: "Compare instead of testing a value directly: write x != 0 or x == \"\"." },
+    ar: { what: "الشرط مش Bool.", fix: "اعمل مقارنة بدل ما تختبر القيمة على طول: اكتب x != 0 أو x == \"\"." },
+  },
+  E1203: {
+    en: { what: "A value has the wrong type for what the code declares.", fix: "Convert it first, for example with int(x) or str(x)." },
+    ar: { what: "القيمة نوعها غلط بالنسبة لما الكود بيقول عليه.", fix: "حوّلها الأول، مثلاً بـ int(x) أو str(x)." },
+  },
+  E1206: {
+    en: { what: "This field is private to its struct.", fix: "Add a method on the struct that returns or changes it, and call that." },
+    ar: { what: "الحقل ده private جوه الـstruct.", fix: "ضيف method على الـstruct ترجّعه أو تعدّله، ونادي عليها." },
+  },
+  E1210: {
+    en: { what: "No match arm covers this value.", fix: "Add an arm with _ then ... so every value is covered." },
+    ar: { what: "مفيش فرع match بيغطي القيمة دي.", fix: "ضيف فرع _ then ... عشان كل القيم تتغطى." },
+  },
+  E1300: {
+    en: { what: "The engine does not know how to evaluate this node.", fix: "This is a bug in the engine rather than in the program: report it." },
+    ar: { what: "المحرك مش عارف ينفّذ العقدة دي.", fix: "ده باج في المحرك نفسه مش في برنامجك: بلّغ بيه." },
+  },
+  E1301: {
+    en: { what: "A name is used here, and the program never declares it.", fix: "Declare it first with let, or fix the spelling." },
+    ar: { what: "اسم مستخدم هنا والبرنامج ما عرّفوش.", fix: "عرّفه الأول بـ let، أو صلّح الإملاء." },
+  },
+  E1303: {
+    en: { what: "This value has no such method.", fix: "Check the method name, or convert the value to the type that has it." },
+    ar: { what: "القيمة دي ملهاش الدالة دي.", fix: "راجع اسم الدالة، أو حوّل القيمة للنوع اللي عنده الدالة." },
+  },
+  E1304: {
+    en: { what: "This operator is not supported between these values.", fix: "Check the types on both sides; the same operator may work on other types." },
+    ar: { what: "العامل ده مش مدعوم بين القيمتين دول.", fix: "راجع نوعي الطرفين؛ نفس العامل ممكن يشتغل مع أنواع تانية." },
+  },
+  E1305: {
+    en: { what: "This operation cannot be carried out.", fix: "Guard it: check the divisor is not 0, and that the value really is a function." },
+    ar: { what: "العملية دي ماينفعش تتنفذ.", fix: "احميها: اتأكد إن المقسوم عليه مش 0، وإن القيمة فعلًا دالة." },
+  },
+  E1306: {
+    en: { what: "This index is outside the list.", fix: "Check the length first: if i < items.len() ..." },
+    ar: { what: "الاندكس ده بره الـlist.", fix: "راجع الطول الأول: if i < items.len() ..." },
+  },
+  E1307: {
+    en: { what: "This assignment does not point at something that can be changed.", fix: "Assign to a field the value really has, or to a plain name." },
+    ar: { what: "التعيين ده مش بيشاور على حاجة ينفع تتغير.", fix: "عيّن لحقل موجود فعلًا، أو لاسم عادي." },
+  },
+  E1401: {
+    en: { what: "An error travelled out with ?, but main does not return a Result.", fix: "Handle it with catch, or make the function return Result." },
+    ar: { what: "خطأ خرج بـ?، لكن main مش بيرجع Result.", fix: "عالجه بـ catch، أو خلّي الدالة ترجع Result." },
+  },
+  E1402: {
+    en: { what: "A Result and an Option are being mixed.", fix: "Return ok(...) or err(...) from a function that returns Result, and a plain value from one that returns an Option." },
+    ar: { what: "في خلط بين Result وOption.", fix: "رجّع ok(...) أو err(...) من دالة بترجع Result، وقيمة عادية من دالة بترجع Option." },
+  },
+  E1403: {
+    en: { what: "?? needs an Option or a Result on its left.", fix: "Use ?? only on a value that can be none or an err." },
+    ar: { what: "?? محتاج Option أو Result على شماله.", fix: "استخدم ?? بس على قيمة ممكن تكون none أو err." },
+  },
+  E1404: {
+    en: { what: "catch needs a Result.", fix: "Only a Result can be caught; check the value with if first." },
+    ar: { what: "catch محتاج Result.", fix: "الـResult بس هو اللي يتعمله catch؛ افحص القيمة بـ if الأول." },
+  },
+  E1405: {
+    en: { what: "The error type does not match what the function declares.", fix: "Return the error type the signature names, or change the signature." },
+    ar: { what: "نوع الخطأ مش مطابق لما الدالة بتعلنه.", fix: "رجّع نوع الخطأ اللي التوقيع بيقوله، أو غيّر التوقيع." },
+  },
+  E1406: {
+    en: { what: "try has no catch.", fix: "Add catch e ... after the block, or remove the try." },
+    ar: { what: "try من غير catch.", fix: "ضيف catch e ... بعد البلوك، أو شيل الـtry." },
+  },
+  E1501: {
+    en: { what: "This trait is implemented twice for the same type.", fix: "Keep one impl block per type and trait." },
+    ar: { what: "الـtrait ده متعمله impl مرتين لنفس النوع.", fix: "سيب impl واحد لكل نوع وtrait." },
+  },
+  E1502: {
+    en: { what: "This type has no such function.", fix: "Check the name; constructors are declared as fn new(...) inside impl." },
+    ar: { what: "النوع ده مفيهوش الدالة دي.", fix: "راجع الاسم؛ الـconstructor بيتكتب fn new(...) جوه impl." },
+  },
+  E1503: {
+    en: { what: "A trait method has no implementation for this type.", fix: "Add the missing method inside impl, or give the trait a default body." },
+    ar: { what: "دالة trait مفيهاش تنفيذ للنوع ده.", fix: "ضيف الدالة الناقصة جوه impl، أو ادي الـtrait جسم افتراضي." },
+  },
+  E1504: {
+    en: { what: "This implementation does not match the trait's signature.", fix: "Make the parameter and return types identical to the trait's." },
+    ar: { what: "التنفيذ ده مش مطابق لتوقيع الـtrait.", fix: "خلّي أنواع الباراميترات والقيمة الراجعة زي الـtrait بالظبط." },
+  },
+  E1505: {
+    en: { what: "This method changes self but takes it without mut.", fix: "Declare it fn name(mut self, ...)." },
+    ar: { what: "الدالة دي بتغيّر self بس ماخداهوش mut.", fix: "اكتبها fn name(mut self, ...)." },
+  },
+  E1507: {
+    en: { what: "This update does not fit the declared type.", fix: "Give every field the type the struct declares, or change the struct." },
+    ar: { what: "التحديث ده مش مناسب للنوع المعلن.", fix: "ادي كل حقل النوع اللي الـstruct بيقوله، أو غيّر الـstruct." },
+  },
+  E1508: {
+    en: { what: "This generic bound is not satisfied, or the trait cannot be used as dyn.", fix: "Implement the trait for the type, and keep trait methods free of self-less generics." },
+    ar: { what: "الشرط على النوع العام مش متحقق، أو الـtrait مايصحّش يكون dyn.", fix: "اعمل impl للـtrait على النوع، وخلي دوال الـtrait من غير generics." },
+  },
+  E1509: {
+    en: { what: "Neither the trait nor the type is declared in this module.", fix: "Implement the trait where one of the two lives." },
+    ar: { what: "لا الـtrait ولا النوع متعرّفين في الموديول ده.", fix: "اعمل الـimpl في المكان اللي واحد منهم موجود فيه." },
+  },
+  E1510: {
+    en: { what: "A mut self method is called on a temporary value.", fix: "Store it in a let first, then call the method on the name." },
+    ar: { what: "دالة mut self بتتنادى على قيمة مؤقتة.", fix: "خزّنها في let الأول، وبعدين نادي الدالة على الاسم." },
+  },
+  E5102: {
+    en: { what: "This name is private to its module.", fix: "Export it by declaring it without private, or add a public function that uses it." },
+    ar: { what: "الاسم ده private جوه الموديول.", fix: "اعلنه من غير private، أو ضيف دالة عامة تستخدمه." },
+  },
+  E5103: {
+    en: { what: "The module does not define this name.", fix: "Check the spelling, and that the file declares it at the top level." },
+    ar: { what: "الموديول مش معرّف الاسم ده.", fix: "راجع الإملاء، وإن الملف معرّفه في المستوى الأعلى." },
+  },
+  E9000: {
+    en: { what: "The program stopped itself: an assertion failed or panic was called.", fix: "Read the message above it, then fix the value or the expectation." },
+    ar: { what: "البرنامج وقف نفسه: تأكيد فشل أو panic اتنادى.", fix: "اقرا الرسالة فوقيه، وصلّح القيمة أو التوقع." },
+  },
+  E9001: {
+    en: { what: "The program ran longer than it is allowed to.", fix: "Look for a loop that never ends, or a recursion without a base case." },
+    ar: { what: "البرنامج اشتغل أطول من المسموح.", fix: "دوّر على حلقة مالهاش نهاية، أو recursion من غير حالة توقف." },
+  },
+  E9002: {
+    en: { what: "This host cannot do what the program asked for.", fix: "Run it where the capability exists, or guard the call." },
+    ar: { what: "البيئة دي مش قادرة تعمل اللي البرنامج طلبه.", fix: "شغّله في بيئة فيها الإمكانية، أو احمي النداء." },
+  },
+  E9003: {
+    en: { what: "A standard library call was given something it cannot use.", fix: "Read the call's arguments: the message names what was wrong." },
+    ar: { what: "دالة مكتبة واخدة حاجة مش صالحة.", fix: "راجع مدخلات النداء: الرسالة بتقول إيه الغلط بالظبط." },
+  },
+};
+
+const LABELS = {
+  en: { error: "error", what: "what happened", fix: "what to do", did: "Did you mean", end: "?" },
+  ar: { error: "خطأ", what: "إيه اللي حصل", fix: "اعمل إيه", did: "يمكن تقصد", end: "؟" },
+};
+
+/* the closest name in a pool, so a typo is named instead of only rejected */
+function closestFrom(name, pool) {
+  const want = String(name);
+  if (want.length < 3) return null;
+  let best = null, bestScore = Infinity;
+  let seen = 0;
+  for (const candidate of pool) {
+    if (++seen > 400) break;
+    if (typeof candidate !== "string" || candidate === want || candidate.startsWith("__")) continue;
+    if (Math.abs(candidate.length - want.length) > 2) continue;
+    const d = editDistance(want.toLowerCase(), candidate.toLowerCase(), 3);
+    if (d < bestScore) { bestScore = d; best = candidate; }
+  }
+  const limit = want.length <= 4 ? 1 : want.length <= 8 ? 2 : 3;
+  return bestScore <= limit ? best : null;
+}
+
+function closestName(name, env) {
+  const pool = [];
+  for (let e = env; e && pool.length < 400; e = e.parent) {
+    for (const k of e.vars.keys()) {
+      if (typeof k !== "string" || k.startsWith("__")) continue;
+      if (pool.length >= 400) break;
+      pool.push(k);
+    }
+  }
+  return closestFrom(name, pool);
+}
+
+const BUILTIN_METHODS = [
+  "len", "upper", "lower", "trim", "split", "join", "contains", "replace", "chars", "reverse",
+  "index_of", "repeat", "pad_start", "pad_end", "to_string", "format", "starts_with", "ends_with",
+  "lines", "bytes_len", "to_int", "to_float", "strip_diacritics", "normalize_arabic",
+  "to_arabic_digits", "to_latin_digits", "push", "pop", "peek", "insert", "remove", "remove_at",
+  "get", "set", "slice", "map", "filter", "reduce", "sort", "sort_by", "find", "any", "all",
+  "clear", "is_empty", "to_list", "keys", "values", "entries", "has", "first", "last", "take",
+  "skip", "chunk", "sum", "min", "max", "flatten", "unique", "len_of",
+];
+
+/* edit distance with a swap counted as one edit, so coutn finds count */
+function editDistance(a, b, cap) {
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  let prev2 = null;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowBest = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        cur[j] = Math.min(cur[j], prev2[j - 2] + 1);
+      }
+      if (cur[j] < rowBest) rowBest = cur[j];
+    }
+    if (rowBest > cap) return cap + 1;
+    prev2 = prev;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function pickLang(lang) {
+  if (lang === "ar" || lang === "en") return lang;
+  if (typeof lang === "string" && lang.toLowerCase().startsWith("ar")) return "ar";
+  if (typeof navigator !== "undefined" && navigator && typeof navigator.language === "string" && navigator.language.toLowerCase().startsWith("ar")) return "ar";
+  return "en";
+}
+
+/* two sentences: what happened, and what to do about it */
+export function explainError(err, lang) {
+  const code = err && err.code ? err.code : "E9000";
+  const use = pickLang(lang);
+  const labels = LABELS[use];
+  const entry = ERROR_TEXT[code] ? (ERROR_TEXT[code][use] || ERROR_TEXT[code].en) : null;
+  const message = String((err && err.message) || "");
+  let what = entry ? entry.what : (use === "ar" ? "حصل خطأ في تنفيذ البرنامج." : "The program hit an error.");
+  let fix = entry ? entry.fix : (use === "ar" ? "اقرا الرسالة وحدد مكان الغلط." : "Read the message and start from the place the caret points at.");
+
+  /* the message itself carries the detail for a few codes */
+  const quoted = /^"(.+?)"/.exec(message);
+  const isDefined = /^"(.+?)" is not defined/.exec(message);
+  if (code === "E1301" && isDefined) {
+    const name = isDefined[1];
+    what = use === "ar"
+      ? `الاسم "${name}" مستخدم هنا والبرنامج ما عرّفوش.`
+      : `The name "${name}" is used here, and the program never declares it.`;
+  }
+  if (code === "E0005") {
+    const ch = /unexpected character "(.+?)"/.exec(message);
+    if (ch) {
+      const c = ch[1];
+      if (c === ";") {
+        what = use === "ar" ? "أوركا مفيهاش ; — السطر بينتهي عند آخر حرف فيه." : "Orca has no semicolons: a line ends at its last character.";
+        fix = use === "ar" ? "امسح الـ; وخلي كل جملة في سطر." : "Delete the ; and keep one statement per line.";
+      } else if (c === "{" || c === "}") {
+        what = use === "ar" ? "أوركا بتجمّع الكود بالمسافات، مش بالأقواس المعقوفة." : "Orca groups code with indentation, not with braces.";
+        fix = use === "ar" ? "امسح القوس وزحزح الجسم بأربع مسافات." : "Remove the brace and indent the body by four spaces.";
+      } else if (c === "$") {
+        what = use === "ar" ? "أوركا مفيهاش متغيرات بتبدأ بـ $." : "Orca has no $ variables.";
+        fix = use === "ar" ? "استخدم let name = ... وجوّه النص ${name}." : "Use let name = ... and ${name} inside a string.";
+      } else {
+        what = use === "ar" ? `الحرف "${c}" مش جزء من لغة أوركا.` : `The character "${c}" does not mean anything in Orca.`;
+      }
+    }
+  }
+  if (code === "E1303") {
+    const m = /^"(.+?)" is not a method of (.+)$/.exec(message);
+    if (m) {
+      what = use === "ar" ? `النوع ${m[2]} مفيهوش الدالة "${m[1]}".` : `${m[2]} has no method "${m[1]}".`;
+    }
+  }
+  if (code === "E1306") {
+    const m = /^index (\S+) is outside the list \(length (\d+)\)$/.exec(message);
+    if (m) {
+      what = use === "ar" ? `الاندكس ${m[1]} بره الـlist اللي طولها ${m[2]}.` : `The index ${m[1]} is outside a list of length ${m[2]}.`;
+    }
+  }
+  if (err && err.suggestion) {
+    fix += use === "ar" ? ` ${labels.did} "${err.suggestion}"${labels.end}` : ` ${labels.did} "${err.suggestion}"${labels.end}`;
+  }
+  return { what, fix, labels, lang: use };
+}
+
+const expandTabs = (line) => String(line).replace(/\t/g, "    ");
+
+/* the source line, a caret under the place at fault, then the two sentences */
+export function formatError(err, src, opts = {}) {
+  const lang = pickLang(opts.lang);
+  const labels = LABELS[lang];
+  const info = explainError(err, lang);
+  const file = opts.file || "<program>";
+  const code = (err && err.code) || "E9000";
+  const message = String((err && err.message) || "");
+  const line = Number(err && err.line) || 0;
+  const col = Number(err && err.col) || 0;
+  const out = [];
+
+  const at = line ? `:${line}${col ? `:${col}` : ""}` : "";
+  out.push(`${file}${at}: ${labels.error} ${code}: ${message}`);
+
+  if (line && typeof src === "string" && src.length) {
+    const lines = src.replace(/\r\n?/g, "\n").split("\n");
+    const raw = lines[line - 1];
+    if (raw !== undefined) {
+      let text = expandTabs(raw);
+      let caretAt = Math.max(0, (col || 1) - 1);
+      let lead = "";
+      let tail = "";
+      if (text.length > 100) {
+        const from = Math.max(0, caretAt - 40);
+        const to = Math.min(text.length, from + 100);
+        lead = from > 0 ? "…" : "";
+        tail = to < text.length ? "…" : "";
+        text = text.slice(from, to);
+        caretAt -= from;
+      }
+      const width = Math.max(1, Math.min(Number(err && err.len) || 1, Math.max(1, text.length - caretAt)));
+      const num = String(line);
+      const pad = " ".repeat(num.length);
+      out.push(`  ${num} | ${lead}${text}${tail}`);
+      out.push(`  ${pad} | ${" ".repeat(lead ? caretAt + 1 : caretAt)}${"^".repeat(width)}`);
+    }
+  }
+  out.push(`  ${labels.what}: ${info.what}`);
+  out.push(`  ${labels.fix}: ${info.fix}`);
+  const text = out.join("\n");
+  if (!opts.color) return text;
+  const red = "\u001b[31m", bold = "\u001b[1m", off = "\u001b[0m";
+  return text.replace(`${labels.error} ${code}`, `${bold}${red}${labels.error} ${code}${off}`);
+}
+
+if (typeof window !== "undefined") window.OrcaLang = { run, formatError, explainError };
