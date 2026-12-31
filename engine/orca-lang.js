@@ -2722,6 +2722,69 @@ export function run(src, opts = {}) {
   const escJson = (text) => JSON.stringify(String(text === undefined || text === null ? "" : text)).slice(1, -1);
   const escShell = (text) => "'" + String(text === undefined || text === null ? "" : text).replace(/'/g, "'\\''") + "'";
 
+  /* ---- std.template: named holes in a text ---- */
+  const tmplLookup = (values, path) => {
+    let cur = values;
+    for (const part of path.split(".")) {
+      if (cur instanceof Map) {
+        if (!cur.has(part)) return undefined;
+        cur = cur.get(part);
+      } else if (Array.isArray(cur) && /^\d+$/.test(part)) {
+        cur = cur[Number(part)];
+      } else return undefined;
+    }
+    return cur;
+  };
+  const tmplFill = (src, data, item, asHtml) => src.replace(/\{\{\s*([A-Za-z0-9_.]*)\s*(\?)?\s*\}\}/g, (whole, path, optional) => {
+    if (!path) return whole;
+    let found;
+    if (path === ".") found = item === undefined ? undefined : item;
+    else {
+      found = item instanceof Map ? tmplLookup(item, path) : undefined;
+      if (found === undefined) found = tmplLookup(data, path);
+    }
+    if (found === undefined || found === null) {
+      if (optional) return "";
+      throw new OrcaError("E9002", `template: no value for "${path}"`, 0);
+    }
+    const shown = fmt(found);
+    return asHtml ? escHtml(shown) : shown;
+  });
+  const tmplEach = (src, data, item, asHtml) => {
+    let out = "", i = 0;
+    for (;;) {
+      const open = src.indexOf("{{#each ", i);
+      if (open < 0) { out += tmplFill(src.slice(i), data, item, asHtml); return out; }
+      out += tmplFill(src.slice(i, open), data, item, asHtml);
+      const headEnd = src.indexOf("}}", open);
+      if (headEnd < 0) throw new OrcaError("E9002", "template: an {{#each}} was never closed", 0);
+      const path = src.slice(open + 8, headEnd).trim().replace(/\?$/, "");
+      let depth = 1, k = headEnd + 2, close = -1;
+      for (;;) {
+        const nextOpen = src.indexOf("{{#each ", k);
+        const nextClose = src.indexOf("{{/each}}", k);
+        if (nextClose < 0) break;
+        if (nextOpen >= 0 && nextOpen < nextClose) { depth++; k = nextOpen + 8; continue; }
+        depth--;
+        if (depth === 0) { close = nextClose; break; }
+        k = nextClose + 9;
+      }
+      if (close < 0) throw new OrcaError("E9002", "template: an {{#each}} was never closed", 0);
+      const body = src.slice(headEnd + 2, close);
+      const list = path === "." ? item : tmplLookup(data, path);
+      if (Array.isArray(list)) {
+        for (const entry of list) out += tmplEach(body, data, entry, asHtml);
+      } else if (list !== undefined && list !== null) {
+        throw new OrcaError("E9002", `template: "${path}" is not a list`, 0);
+      }
+      i = close + 9;
+    }
+  };
+  const tmplRender = (text, values, asHtml) => {
+    const src = String(text === undefined || text === null ? "" : text);
+    return tmplEach(src, values instanceof Map ? values : new Map(), undefined, asHtml);
+  };
+
   const STDLIB = {
     fs: {
       write_text: (p, t) => { MEMFS.set(String(p), String(t)); return new Result(true, null); },
@@ -3221,6 +3284,10 @@ export function run(src, opts = {}) {
       html_unescape: (t) => escHtmlBack(t),
       json: (t) => escJson(t),
       shell: (t) => escShell(t),
+    },
+    template: {
+      render: (text, values) => tmplRender(text, values, false),
+      render_html: (text, values) => tmplRender(text, values, true),
     },
   };
   const fieldsText = (opts) => {

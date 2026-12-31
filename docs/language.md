@@ -188,7 +188,7 @@ sentences.
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `hash`, `rand`, `url`,
 `case`, `duration`, `diff`, `semver`, `glob`, `toml`, `term`, `number`, `escape`,
-`http`, `log`, `time`, `apex` and `bridge`.
+`template`, `http`, `log`, `time`, `apex` and `bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -430,6 +430,16 @@ outside that stops with an error rather than answering nonsense.
 `escape.json(text)` is the inside of a JSON string: quotes, backslashes and control
 characters escaped, and no quotes around the result. `escape.shell(text)` puts the text in
 single quotes with every `'` written as `'\''`, which is what a POSIX shell needs.
+
+### `std.template`
+
+`template.render(text, values) -> String` fills `{{name}}` and `{{a.b}}` from a map.
+`{{name?}}` is empty when the name is missing, and a name that is missing without the `?`
+stops with an error rather than leaving a hole in the page.
+`{{#each path}}...{{/each}}` repeats its body for every item of a list; inside it `{{.}}`
+is the item, and a plain `{{field}}` reads the item first and the outer values after that.
+`template.render_html(text, values)` is the same, with every value escaped the way
+`escape.html` escapes it.
 
 ### Changed in 1.0
 
