@@ -56,7 +56,14 @@ export function tokenize(src, opts = {}) {
   const indents = [0];
 
   const trivia = Boolean(opts && opts.trivia);
-  const push = (kind, value, l = line, raw = null) => toks.push({ kind, value, line: l, col, raw });
+  /* the source text of a token is only worth keeping for a tool that puts the
+     program back together: the parser never reads it */
+  const wantRaw = Boolean(opts && (opts.trivia || opts.raw));
+  const push = (kind, value, l = line, raw = null) => {
+    const tok = { kind, value, line: l, col };
+    if (wantRaw) tok.raw = raw;
+    toks.push(tok);
+  };
 
   const handleIndent = () => {
     let width = 0;
@@ -165,7 +172,7 @@ export function tokenize(src, opts = {}) {
       }
       if (j >= src.length) throw new OrcaError("E0009", "this string is not closed", line, startCol);
       if (buf) parts.push({ text: buf });
-      push(q === "'" && parts.length === 1 ? "CHAR" : "STRING", { parts }, line, src.slice(i, j + 1));
+      push(q === "'" && parts.length === 1 ? "CHAR" : "STRING", { parts }, line, wantRaw ? src.slice(i, j + 1) : null);
       col += j - i; i = j + 1; continue;
     }
     /* r"\d+" — a raw string: every character is taken as written, with no
@@ -178,7 +185,7 @@ export function tokenize(src, opts = {}) {
         buf += src[j]; j++;
       }
       if (j >= src.length) throw new OrcaError("E0009", "this raw string is not closed", line, startCol);
-      push("STRING", { parts: buf ? [{ text: buf }] : [] }, line, src.slice(i, j + 1));
+      push("STRING", { parts: buf ? [{ text: buf }] : [] }, line, wantRaw ? src.slice(i, j + 1) : null);
       col += j - i; i = j + 1; continue;
     }
     /* b"orca" — a byte string literal */
@@ -1115,19 +1122,19 @@ export function fmt(v) {
 class Env {
   constructor(parent = null) { this.vars = new Map(); this.parent = parent; this.defers = []; }
   has(n) { return this.vars.has(n) || (this.parent ? this.parent.has(n) : false); }
-  get(n) {
+  get(n, line, col) {
     let e = this;
-    while (e) { if (e.vars.has(n)) return e.vars.get(n); e = e.parent; }
-    const err = new OrcaError("E1301", `"${n}" is not defined`, 0);
+    while (e) { const v = e.vars.get(n); if (v !== undefined) return v; e = e.parent; }
+    const err = new OrcaError("E1301", `"${n}" is not defined`, line, col);
     err.len = String(n).length;
     err.suggestion = closestName(n, this);
     throw err;
   }
   define(n, v) { this.vars.set(n, v); }
-  assign(n, v) {
+  assign(n, v, line, col) {
     let e = this;
     while (e) { if (e.vars.has(n)) { e.vars.set(n, v); return; } e = e.parent; }
-    const err = new OrcaError("E1301", `"${n}" is not defined; declare it with let`, 0);
+    const err = new OrcaError("E1301", `"${n}" is not defined; declare it with let`, line, col);
     err.len = String(n).length;
     err.suggestion = closestName(n, this);
     throw err;
@@ -2362,21 +2369,29 @@ export function run(src, opts = {}) {
     const lastArg = args.length ? args[args.length - 1] : null;
     if (lastArg && lastArg.__named) { byName = lastArg.values; args = args.slice(0, -1); }
     let pos = 0;
-    fn.params.forEach((p, i) => {
+    const params = fn.params || [];
+    for (let i = 0; i < params.length; i++) {
+      const p = params[i];
       let v;
-      if (p.variadic) v = args.slice(pos);
+      if (p.variadic) { v = args.slice(pos); pos = args.length; }
       else if (byName && Object.prototype.hasOwnProperty.call(byName, p.name)) v = byName[p.name];
       else if (pos < args.length) v = args[pos++];
       else v = p.def ? evalNode(p.def, env) : null;
-      if (p.variadic) pos = args.length;
       env.define(p.name, v);
-    });
-    for (const p of fn.params || []) {
-      const m = /^dyn\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(String(p.type || ""));
-      if (!m) continue;
-      const tr = TRAITS.get(m[1]);
+    }
+    /* which parameters are dyn, and whether that trait is object safe, does not
+       change between calls: work it out once per function */
+    if (fn.__dynCheck === undefined) {
+      fn.__dynCheck = null;
+      for (const p of params) {
+        const m = /^dyn\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(String(p.type || ""));
+        if (m && TRAITS.has(m[1])) { fn.__dynCheck = m[1]; break; }
+      }
+    }
+    if (fn.__dynCheck) {
+      const tr = TRAITS.get(fn.__dynCheck);
       if (tr && tr.objectSafe === false) {
-        throw new OrcaError("E1508", `${m[1]}.${tr.unsafeMethod || "method"} is not object safe`, line);
+        throw new OrcaError("E1508", `${fn.__dynCheck}.${tr.unsafeMethod || "method"} is not object safe`, line);
       }
     }
     if (fn.bounds && fn.bounds.size) {
@@ -2433,7 +2448,7 @@ export function run(src, opts = {}) {
     return r === undefined ? null : r;
   }
 
-  function methodCall(obj, name, args, line, receiverTemp = false) {
+  function methodCall(obj, name, args, line, receiverTemp = false, col = 0) {
     if (typeof obj === "string") {
       switch (name) {
         case "len": return [...obj].length;
@@ -2719,30 +2734,18 @@ export function run(src, opts = {}) {
       if (fn) return callFunction(fn, args, [], line);
       throw new OrcaError("E1502", `${obj.name} has no associated function "${name}"`, line);
     }
-    const miss = new OrcaError("E1303", `"${name}" is not a method of ${typeName(obj)}`, line);
+    const miss = new OrcaError("E1303", `"${name}" is not a method of ${typeName(obj)}`, line, col);
     miss.len = String(name).length;
     miss.suggestion = closestFrom(name, [...METHOD_TABLE.keys(), ...BUILTIN_METHODS]);
     throw miss;
   }
 
   function evalNode(n, env) {
-    try {
-      return evalNodeInner(n, env);
-    } catch (e) {
-      if (e instanceof OrcaError) {
-        if (!e.line) e.line = n.line || 0;
-        if (!e.col) e.col = n.col || 0;
-      }
-      throw e;
-    }
-  }
-
-  function evalNodeInner(n, env) {
-    tick();
+    if (++steps > limit) throw new OrcaError("E9001", "the program ran too long", 0);
     switch (n.k) {
       case "lit": return n.fl ? new Fl(n.v) : n.v;
       case "interp": return interpString(n.parts, env, n.line);
-      case "id": return env.get(n.name);
+      case "id": return env.get(n.name, n.line, n.col);
       case "list": return n.items.map((x) => evalNode(x, env));
       case "setlit": {
         const seen = new Set(); const out2 = [];
@@ -2934,7 +2937,7 @@ export function run(src, opts = {}) {
            call - has no storage to write back into */
         const receiverTemp = !["id", "member", "self"].includes(n.obj.k);
         if (n.named && n.named.length) margs.push({ __named: true, values: Object.fromEntries(n.named.map(([k, v]) => [k, evalNode(v, env)])) });
-        return methodCall(evalNode(n.obj, env), n.name, margs, n.line, receiverTemp);
+        return methodCall(evalNode(n.obj, env), n.name, margs, n.line, receiverTemp, n.col);
       }
       case "panic": {
         throw new OrcaError("E9000", `panic: ${fmt(n.value === null ? null : evalNode(n.value, env))}`, n.line);
@@ -3047,7 +3050,19 @@ export function run(src, opts = {}) {
   }
 
   function execStmt(st, env) {
-    tick();
+    if (++steps > limit) throw new OrcaError("E9001", "the program ran too long", 0);
+    try {
+      return execStmtInner(st, env);
+    } catch (e) {
+      if (e instanceof OrcaError) {
+        if (!e.line) e.line = st.line || 0;
+        if (!e.col) e.col = st.col || 0;
+      }
+      throw e;
+    }
+  }
+
+  function execStmtInner(st, env) {
     switch (st.k) {
       case "let": {
         const v = cloneValue(evalNode(st.value, env));
@@ -3225,6 +3240,22 @@ export function run(src, opts = {}) {
         return undefined;
       }
       case "for": {
+        /* `for i in 1..n` counts: building a list of n numbers is the one thing
+           a loop over a range must not do */
+        if (st.iter && st.iter.k === "range" && (!st.names || st.names.length <= 1)) {
+          const from = Math.trunc(Number(evalNode(st.iter.from, env)));
+          const to = Math.trunc(Number(evalNode(st.iter.to, env)));
+          const end = st.iter.exclusive ? to - 1 : to;
+          for (let i = from; i <= end; i++) {
+            const local = new Env(env);
+            local.define(st.name, i);
+            const r = execBlock(st.body, local);
+            if (r === BREAK) break;
+            if (r && r.signal === "break") { if (!r.label || r.label === st.label) break; return r; }
+            if (r && r.signal === "return") return r;
+          }
+          return undefined;
+        }
         const it = evalNode(st.iter, env);
         const list = Array.isArray(it) ? it
           : typeof it === "string" ? [...it]
