@@ -1383,6 +1383,95 @@ export function run(src, opts = {}) {
   };
 
   /* ---- bytes, base64 and the text side of std.crypto ---- */
+  /* ---- std.hash: MD5 and SHA-1 beside the SHA-256 that was already here ---- */
+  const MD5_K = new Uint32Array(64);
+  for (let i = 0; i < 64; i++) MD5_K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) >>> 0;
+  const MD5_S = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21];
+  const rol32 = (x, c) => ((x << c) | (x >>> (32 - c))) >>> 0;
+
+  function md5Hex(text) {
+    const msg = utf8Bytes(text);
+    const bitLen = msg.length * 8;
+    const padded = msg.slice();
+    padded.push(0x80);
+    while (padded.length % 64 !== 56) padded.push(0);
+    const lo = bitLen >>> 0, hi = Math.floor(bitLen / 4294967296) >>> 0;
+    padded.push(lo & 255, (lo >>> 8) & 255, (lo >>> 16) & 255, (lo >>> 24) & 255);
+    padded.push(hi & 255, (hi >>> 8) & 255, (hi >>> 16) & 255, (hi >>> 24) & 255);
+    let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+    for (let off = 0; off < padded.length; off += 64) {
+      const m = new Array(16);
+      for (let i = 0; i < 16; i++) {
+        m[i] = (padded[off + i * 4] | (padded[off + i * 4 + 1] << 8) | (padded[off + i * 4 + 2] << 16) | (padded[off + i * 4 + 3] << 24)) >>> 0;
+      }
+      let a = a0, b = b0, c = c0, d = d0;
+      for (let i = 0; i < 64; i++) {
+        let f, g;
+        if (i < 16) { f = (b & c) | (~b & d); g = i; }
+        else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) % 16; }
+        else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) % 16; }
+        else { f = c ^ (b | ~d); g = (7 * i) % 16; }
+        const sum = ((f >>> 0) + (a >>> 0) + MD5_K[i] + m[g]) >>> 0;
+        a = d; d = c; c = b;
+        b = (b + rol32(sum, MD5_S[i])) >>> 0;
+      }
+      a0 = (a0 + a) >>> 0; b0 = (b0 + b) >>> 0; c0 = (c0 + c) >>> 0; d0 = (d0 + d) >>> 0;
+    }
+    const out = [];
+    for (const word of [a0, b0, c0, d0]) out.push(word & 255, (word >>> 8) & 255, (word >>> 16) & 255, (word >>> 24) & 255);
+    return hexOf(out);
+  }
+
+  function sha1Hex(text) {
+    const msg = utf8Bytes(text);
+    const bitLen = msg.length * 8;
+    const padded = msg.slice();
+    padded.push(0x80);
+    while (padded.length % 64 !== 56) padded.push(0);
+    const hi = Math.floor(bitLen / 4294967296) >>> 0, lo = bitLen >>> 0;
+    padded.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255);
+    padded.push((lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    for (let off = 0; off < padded.length; off += 64) {
+      const w = new Array(80);
+      for (let i = 0; i < 16; i++) {
+        w[i] = ((padded[off + i * 4] << 24) | (padded[off + i * 4 + 1] << 16) | (padded[off + i * 4 + 2] << 8) | padded[off + i * 4 + 3]) >>> 0;
+      }
+      for (let i = 16; i < 80; i++) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+      let a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        const temp = (rol32(a, 5) + (f >>> 0) + e + k + w[i]) >>> 0;
+        e = d; d = c; c = rol32(b, 30); b = a; a = temp;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+    }
+    const out = [];
+    for (const word of [h0, h1, h2, h3, h4]) out.push((word >>> 24) & 255, (word >>> 16) & 255, (word >>> 8) & 255, word & 255);
+    return hexOf(out);
+  }
+
+  /* ---- std.rand: a seeded generator, so a run can be repeated ---- */
+  let randState = null;
+  const randFloat = () => {
+    if (randState === null) {
+      const four = randomBytes(4);
+      randState = (((four[0] << 24) | (four[1] << 16) | (four[2] << 8) | four[3]) >>> 0) || 1;
+    }
+    randState = (randState + 0x6d2b79f5) >>> 0;
+    let t = randState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
   const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   const utf8Bytes = (text) => {
     const str = String(text === undefined || text === null ? "" : text);
@@ -2008,6 +2097,77 @@ export function run(src, opts = {}) {
       replace: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, false), String(replacement)),
       replace_all: (text, pattern, replacement, flags) => String(text).replace(rxMake(pattern, flags, true), String(replacement)),
     },
+    rand: {
+      seed: (n) => { randState = (Math.trunc(un(n)) >>> 0) || 1; return null; },
+      float: () => new Fl(randFloat()),
+      int: (lo, hi) => {
+        let a = Math.trunc(un(lo)), b = Math.trunc(un(hi));
+        if (!Number.isFinite(a) || !Number.isFinite(b)) throw new OrcaError("E9003", "rand.int needs two numbers", 0);
+        if (b < a) { const t = a; a = b; b = t; }
+        return a + Math.floor(randFloat() * (b - a + 1));
+      },
+      bool: () => randFloat() < 0.5,
+      pick: (xs) => {
+        const list = Array.isArray(xs) ? xs : [];
+        return list.length ? list[Math.floor(randFloat() * list.length)] : null;
+      },
+      shuffle: (xs) => {
+        const list = Array.isArray(xs) ? xs.slice() : [];
+        for (let i = list.length - 1; i > 0; i--) {
+          const j = Math.floor(randFloat() * (i + 1));
+          const t = list[i]; list[i] = list[j]; list[j] = t;
+        }
+        return list;
+      },
+      sample: (xs, n) => {
+        const list = Array.isArray(xs) ? xs.slice() : [];
+        const want = Math.max(0, Math.min(list.length, Math.trunc(un(n === undefined ? 1 : n))));
+        for (let i = list.length - 1; i > 0; i--) {
+          const j = Math.floor(randFloat() * (i + 1));
+          const t = list[i]; list[i] = list[j]; list[j] = t;
+        }
+        return list.slice(0, want);
+      },
+    },
+    url: {
+      encode: (text) => encodeURIComponent(String(text === undefined || text === null ? "" : text)),
+      decode: (text) => {
+        try { return new Result(true, decodeURIComponent(String(text === undefined || text === null ? "" : text))); }
+        catch { return new Result(false, "invalid percent-encoding"); }
+      },
+      parse: (text) => {
+        try {
+          const u = new URL(String(text));
+          return new Result(true, new Map([
+            ["scheme", u.protocol.replace(/:$/, "")],
+            ["host", u.hostname],
+            ["port", u.port],
+            ["path", u.pathname],
+            ["query", u.search.replace(/^\?/, "")],
+            ["fragment", u.hash.replace(/^#/, "")],
+          ]));
+        } catch { return new Result(false, `not a url: ${text}`); }
+      },
+      query: (text) => {
+        const raw = String(text === undefined || text === null ? "" : text);
+        const at = raw.indexOf("?");
+        const out2 = new Map();
+        for (const [k, v] of new URLSearchParams(at >= 0 ? raw.slice(at + 1) : raw)) out2.set(k, v);
+        return out2;
+      },
+      build_query: (params) => {
+        const sp = new URLSearchParams();
+        if (params instanceof Map) for (const [k, v] of params) sp.append(String(k), fmt(v));
+        return sp.toString();
+      },
+    },
+    hash: {
+      md5: (text) => md5Hex(text),
+      sha1: (text) => sha1Hex(text),
+      sha256: (text) => hexOf(sha256Bytes(utf8Bytes(text))),
+      /* key first, message second: the same order as crypto.hmac_sha256_hex */
+      hmac_sha256: (key, msg) => hexOf(hmacSha256Bytes(utf8Bytes(key), utf8Bytes(msg))),
+    },
     uuid: {
       v4: () => uuidV4(),
       v7: () => uuidV7(),
@@ -2277,6 +2437,11 @@ export function run(src, opts = {}) {
       days_in_month: (year, month) => daysInMonth(Math.trunc(un(year)), Math.trunc(un(month))),
       to_zone: (dt, zone) => dtMake(dtMsOf(dt), zone),
       utc: (dt) => dtMake(dtMsOf(dt), "UTC"),
+      /* midnight today, local time */
+      today: () => {
+        const now = new Date();
+        return dtMake(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), null);
+      },
     },
   };
   const fieldsText = (opts) => {

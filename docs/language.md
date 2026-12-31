@@ -186,8 +186,8 @@ sentences.
 ## Standard library
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
-`Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `http`, `log`, `time`,
-`apex` and `bridge`.
+`Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `hash`, `rand`, `url`,
+`http`, `log`, `time`, `apex` and `bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -215,7 +215,8 @@ A path in `json.get` walks maps, lists (by index) and struct fields.
 `time.add_ms(dt, ms) -> DateTime`, `time.add_days(dt, days) -> DateTime`,
 `time.diff_ms(a, b) -> Int`, `time.is_leap_year(year) -> Bool`,
 `time.days_in_month(year, month) -> Int`, `time.to_zone(dt, zone) -> DateTime`,
-`time.utc(dt) -> DateTime` and `time.sleep(ms)`.
+`time.utc(dt) -> DateTime`, `time.today() -> DateTime` (midnight today, local time) and
+`time.sleep(ms)`.
 
 A `DateTime` is a moment with an optional zone. `dt.format(pattern)` and
 `dt.in_zone(zone).format(pattern)` work on it directly, and a `DateTime` prints as
@@ -271,6 +272,30 @@ encode it as UTF-8 first.
 `base64.decode_bytes(text) -> Result<List<Int>, String>`, `base64.url_encode(text) -> String`
 and `base64.url_decode(text) -> Result<String, String>` (the url alphabet, without
 padding). Text that is not base64 is `err("invalid base64")`.
+
+### `std.hash`
+
+`hash.md5(text)`, `hash.sha1(text)`, `hash.sha256(text)` and
+`hash.hmac_sha256(key, msg)` all answer the digest as lower-case hex, over the UTF-8
+bytes of the text. `hash.sha256` is the same digest as `crypto.sha256_hex`, and
+`hash.hmac_sha256` takes the key first, exactly like `crypto.hmac_sha256_hex`. MD5 and
+SHA-1 are here for checksums and old formats, not for anything that has to resist an
+attacker.
+
+### `std.rand`
+
+`rand.seed(n)` fixes the sequence, so a run can be repeated exactly;
+`rand.int(lo, hi) -> Int` (both ends included), `rand.float() -> Float` (0 up to 1),
+`rand.bool() -> Bool`, `rand.pick(list) -> Any?` (`none` on an empty list),
+`rand.shuffle(list) -> List` (a new list) and `rand.sample(list, n) -> List`. This is a
+seeded generator for games and simulations; a key or a token belongs in `crypto`.
+
+### `std.url`
+
+`url.encode(text)`, `url.decode(text) -> Result<String, String>`,
+`url.parse(text) -> Result<Map, String>` (`scheme`, `host`, `port`, `path`, `query`,
+`fragment`), `url.query(text) -> Map` (a URL or a bare query string) and
+`url.build_query(params) -> String`.
 
 ### `std.apex`
 
