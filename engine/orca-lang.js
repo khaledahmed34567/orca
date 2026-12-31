@@ -2184,6 +2184,9 @@ export function run(src, opts = {}) {
       },
     },
 
+    /* the database module is Apex; `db` stays as its older name so a program
+       written before the rename keeps running */
+    apex: DB,
     db: DB,
     bridge: BRIDGE,
     http: {

@@ -187,7 +187,7 @@ sentences.
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `http`, `log`, `time`,
-`db` and `bridge`.
+`apex` and `bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -271,6 +271,15 @@ encode it as UTF-8 first.
 `base64.decode_bytes(text) -> Result<List<Int>, String>`, `base64.url_encode(text) -> String`
 and `base64.url_decode(text) -> Result<String, String>` (the url alphabet, without
 padding). Text that is not base64 is `err("invalid base64")`.
+
+### `std.apex`
+
+The database module is Apex: `apex.open(name)` gives a project, and a project has
+`insert(table, row)`, `get(table, id)`, `all(table, limit = ..., offset = ...)`,
+`where(table, match)`, `update(table, id, patch)`, `delete(table, id)`,
+`count(table)` and `tables()`. Every call answers a `Result`. `db` is the same
+module under its older name, so a program written before the rename still runs;
+write `apex` in anything new.
 
 ### `std.uuid`
 

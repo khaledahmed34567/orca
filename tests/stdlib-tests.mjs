@@ -76,6 +76,10 @@ say b.count("t")`, ["ok(1)", "ok(0)"]],
   ["math: basics", `say math.abs(-4)\nsay math.min(2, 7)\nsay math.max(2, 7)\nsay math.round(2.6)\nsay math.floor(2.6)\nsay math.ceil(2.1)`, ["4", "2", "7", "3", "2", "3"]],
   ["math: sqrt and pow", `say math.pow(2, 10)\nsay math.sqrt(81)`, ["1024.0", "9.0"]],
   ["json: round trip", `let text = json.stringify({a: 1})\nsay text\nsay json.parse(text)`, ["{\"a\":1}", "ok({a: 1})"]],
+
+  ["apex: insert and count", `use std.apex\nlet d = apex.open("apex-a")\nd.insert("books", {"title": "Orca"})\nsay d.count("books")`, ["ok(1)"]],
+  ["apex: db is the same module", `use std.apex\nlet a = apex.open("apex-b")\nlet b = db.open("apex-b")\na.insert("t", {"v": 1})\nsay b.count("t")`, ["ok(1)"]],
+  ["apex: where matches fields", `use std.apex\nlet d = apex.open("apex-c")\nd.insert("t", {"v": 1})\nd.insert("t", {"v": 2})\nsay d.where("t", {"v": 2})`, ["ok([{id: 2, v: 2}])"]],
 ];
 
 let pass = 0, fail = 0;
