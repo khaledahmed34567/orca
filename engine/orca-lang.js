@@ -3671,6 +3671,16 @@ export function explainError(err, lang) {
   /* the message itself carries the detail for a few codes */
   const quoted = /^"(.+?)"/.exec(message);
   const isDefined = /^"(.+?)" is not defined/.exec(message);
+  if (code === "E1305") {
+    if (/division by zero/i.test(message)) {
+      what = use === "ar" ? "قسمة على صفر: البرنامج بيقسم على قيمة صفر." : "Division by zero: the program divides by zero.";
+      fix = use === "ar" ? "اتأكد إن المقام مش صفر قبل القسمة." : "Check the divisor is not zero before dividing.";
+    } else if (/is not a function/i.test(message)) {
+      const nm = /"?(.+?)"? is not a function/.exec(message);
+      what = use === "ar" ? "بتنادي حاجة مش دالة." : "You are calling something that is not a function.";
+      fix = use === "ar" ? "راجع اسم الدالة، أو اكتب دالة بنفس الاسم." : "Check the name, or write a function with that name.";
+    }
+  }
   if (code === "E1301" && isDefined) {
     const name = isDefined[1];
     what = use === "ar"
