@@ -31,6 +31,17 @@ const ar = formatError(runtime.error, "let count = 1\nsay coutn", { file: "y.orc
 check("arabic header", ar.split("\n")[0], `y.orca:2:5: خطأ E1301: "coutn" is not defined`);
 check("arabic advice", ar.includes("إيه اللي حصل:") && ar.includes("يمكن تقصد \"count\"؟"), true);
 
+// assigning a const: the caret sits under the name, and the advice names let
+const constRun = run("const total = 1\ntotal = 2");
+check("const, English", formatError(constRun.error, "const total = 1\ntotal = 2", { file: "c.orca" }),
+`c.orca:2:1: error E1302: "total" is a const, so it cannot be assigned again
+  2 | total = 2
+    | ^^^^^
+  what happened: This name was declared with const, so its value is fixed.
+  what to do: Declare it with let if it has to change, or give the new value its own name.`);
+const constAr = formatError(constRun.error, "const total = 1\ntotal = 2", { file: "c.orca", lang: "ar" });
+check("const, Arabic", constAr.includes("إيه اللي حصل:") && constAr.includes("let"), true);
+
 // a parser error points at the token that was expected next
 const noThen = threw("match 1\n    0 \"zero\"\n");
 check("parser code", noThen && noThen.code, "E0025");

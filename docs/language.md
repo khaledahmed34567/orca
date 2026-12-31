@@ -320,3 +320,9 @@ repeated slashes), `path.basename(p)`, `path.dirname(p)`, `path.extname(p) -> St
 - `crypto.random_bytes(n)` was returning a fixed pattern of bytes. It now fills them
   from the platform's secure random source, and it fails loudly (`E9002`) in a host
   that has no such source instead of handing back predictable bytes for a key.
+
+- `and` and `or` used to evaluate both sides, so `false and X` still ran `X`, and any side
+  effect inside `X` happened. They stop as soon as the answer is known now: `false and X`
+  and `true or X` never evaluate `X`.
+- `const` did not hold: assigning to a name declared with `const` quietly changed it. That
+  is `E1302` now, with the name and the line, and the value stays as it was.

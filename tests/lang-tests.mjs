@@ -275,6 +275,16 @@ CASES.push(
   ["a normal string still escapes", `say "a\\nb".len()`, "3"],
 );
 
+CASES.push(
+  ["and stops at false", `if false and panic("boom") then say 1 else say 2`, "2"],
+  ["or stops at true", `if true or panic("boom") then say 1 else say 2`, "1"],
+  ["and never runs the right side", `let n = 0\nfn bump() -> Bool\n    n = n + 1\n    true\nsay (false and bump())\nsay n`, "false|0"],
+  ["or never runs the right side", `let n = 0\nfn bump() -> Bool\n    n = n + 1\n    true\nsay (true or bump())\nsay n`, "true|0"],
+  ["and does run the right side when it has to", `let n = 0\nfn bump() -> Bool\n    n = n + 1\n    true\nsay (true and bump())\nsay n`, "true|1"],
+  ["const cannot be assigned again", `const x = 1\nx = 2`, "E1302"],
+  ["a const stays fixed, a shadowing let does not", `const x = 1\nfn f() -> Int\n    let x = 2\n    x = 3\n    x\nsay f()\nsay x`, "3|1"],
+);
+
 let pass = 0, fail = 0;
 for (const [name, code, want] of CASES) {
   let got;

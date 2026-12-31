@@ -1120,7 +1120,7 @@ export function fmt(v) {
 }
 
 class Env {
-  constructor(parent = null) { this.vars = new Map(); this.parent = parent; this.defers = []; }
+  constructor(parent = null) { this.vars = new Map(); this.consts = new Set(); this.parent = parent; this.defers = []; }
   has(n) { return this.vars.has(n) || (this.parent ? this.parent.has(n) : false); }
   get(n, line, col) {
     let e = this;
@@ -1131,9 +1131,26 @@ class Env {
     throw err;
   }
   define(n, v) { this.vars.set(n, v); }
+  defineConst(n, v) { this.vars.set(n, v); this.consts.add(n); }
+  isConst(n) {
+    let e = this;
+    while (e) { if (e.vars.has(n)) return e.consts.has(n); e = e.parent; }
+    return false;
+  }
   assign(n, v, line, col) {
     let e = this;
-    while (e) { if (e.vars.has(n)) { e.vars.set(n, v); return; } e = e.parent; }
+    while (e) {
+      if (e.vars.has(n)) {
+        if (e.consts.has(n)) {
+          const err = new OrcaError("E1302", `"${n}" is a const, so it cannot be assigned again`, line, col);
+          err.len = String(n).length;
+          throw err;
+        }
+        e.vars.set(n, v);
+        return;
+      }
+      e = e.parent;
+    }
     const err = new OrcaError("E1301", `"${n}" is not defined; declare it with let`, line, col);
     err.len = String(n).length;
     err.suggestion = closestName(n, this);
@@ -2809,6 +2826,16 @@ export function run(src, opts = {}) {
           if (l instanceof Result && !l.ok) return evalNode(n.right, env);
           return l instanceof Result ? l.value : l;
         }
+        /* `and` and `or` answer from the left side when they can, and never
+           evaluate the right side when the answer is already known */
+        if (n.op === "and") {
+          const left = evalNode(n.left, env);
+          return truthy(left, n.line) ? truthy(evalNode(n.right, env), n.line) : false;
+        }
+        if (n.op === "or") {
+          const left = evalNode(n.left, env);
+          return truthy(left, n.line) ? true : truthy(evalNode(n.right, env), n.line);
+        }
         const a = evalNode(n.left, env), b = evalNode(n.right, env);
         const na = un(a), nb = un(b);
         const anyFl = isFl(a) || isFl(b);
@@ -2828,8 +2855,6 @@ export function run(src, opts = {}) {
           case "<=": return na <= nb;
           case ">": return na > nb;
           case ">=": return na >= nb;
-          case "and": return truthy(a, n.line) && truthy(b, n.line);
-          case "or": return truthy(a, n.line) || truthy(b, n.line);
           case "in": return Array.isArray(b) ? b.some((x) => fmt(x) === fmt(a)) : typeof b === "string" ? b.includes(a) : b instanceof Map ? b.has(a) : false;
           case "not in": return !(Array.isArray(b) ? b.some((x) => fmt(x) === fmt(a)) : typeof b === "string" ? b.includes(a) : false);
           case "is": return fmt(a) === fmt(b);
@@ -3082,7 +3107,7 @@ export function run(src, opts = {}) {
         });
         return undefined;
       }
-      case "const": env.define(st.name, evalNode(st.value, env)); return undefined;
+      case "const": env.defineConst(st.name, evalNode(st.value, env)); return undefined;
       case "assign": {
         /* `name: Type = value` is a new binding in this scope, not a reassignment */
         if (st.decl && st.target && st.target.k === "id") {
@@ -3140,7 +3165,7 @@ export function run(src, opts = {}) {
           v = evalNode({ k: "bin", op: n, left: { k: "lit", v: cur }, right: { k: "lit", v }, line: st.line }, env);
         }
         if (!env.has(st.target.name)) throw new OrcaError("E1301", `"${st.target.name}" is not defined; declare it with let`, st.line);
-        env.assign(st.target.name, v);
+        env.assign(st.target.name, v, st.line, st.col);
         return undefined;
       }
       case "test": {
@@ -3524,6 +3549,10 @@ const ERROR_TEXT = {
   E1301: {
     en: { what: "A name is used here, and the program never declares it.", fix: "Declare it first with let, or fix the spelling." },
     ar: { what: "اسم مستخدم هنا والبرنامج ما عرّفوش.", fix: "عرّفه الأول بـ let، أو صلّح الإملاء." },
+  },
+  E1302: {
+    en: { what: "This name was declared with const, so its value is fixed.", fix: "Declare it with let if it has to change, or give the new value its own name." },
+    ar: { what: "الاسم ده متعرّف بـ const، فقيمته ثابتة.", fix: "عرّفه بـ let لو لازم يتغير، أو خلّي القيمة الجديدة في اسم جديد." },
   },
   E1303: {
     en: { what: "This value has no such method.", fix: "Check the method name, or convert the value to the type that has it." },
