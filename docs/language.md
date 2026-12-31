@@ -187,8 +187,8 @@ sentences.
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `hash`, `rand`, `url`,
-`case`, `duration`, `diff`, `semver`, `glob`, `toml`, `term`, `http`, `log`, `time`,
-`apex` and `bridge`.
+`case`, `duration`, `diff`, `semver`, `glob`, `toml`, `term`, `number`, `escape`,
+`http`, `log`, `time`, `apex` and `bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -410,6 +410,26 @@ codes back out, `term.width(text)` counts the characters that are left, and
 `term.style` answer the text untouched, which is what a program writing to a file wants,
 and `term.enabled()` says where it stands. A name that is not a style stops with an error
 instead of going quiet.
+
+### `std.number`
+
+`number.format(value, decimals = 0, separator = ",") -> String` writes a number the way
+people read it: `1,234,567.89`, or `1 234 567` with a space as the separator.
+`number.parse(text) -> Result<Float, String>` reads one back, allowing `_`, spaces and
+separators, and says what it could not read. `number.round(value, decimals = 0)` rounds
+half away from zero. `number.base(value, base) -> String` and
+`number.from_base(text, base) -> Result<Int, String>` work in bases 2 to 36, and a base
+outside that stops with an error rather than answering nonsense.
+`number.clamp(value, lo, hi)` keeps a value inside a range, and
+`number.ordinal(n) -> String` writes `1st`, `2nd`, `3rd`, `11th` and `21st`.
+
+### `std.escape`
+
+`escape.html(text)` makes text safe to put in a page (`&`, `<`, `>`, `"` and `'`), and
+`escape.html_unescape(text)` turns it back, named entities and `&#65;` and `&#x41;` alike.
+`escape.json(text)` is the inside of a JSON string: quotes, backslashes and control
+characters escaped, and no quotes around the result. `escape.shell(text)` puts the text in
+single quotes with every `'` written as `'\''`, which is what a POSIX shell needs.
 
 ### Changed in 1.0
 

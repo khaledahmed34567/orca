@@ -2666,6 +2666,62 @@ export function run(src, opts = {}) {
     return out;
   };
 
+  /* ---- std.number: the way people write numbers ---- */
+  const numFormat = (value, decimals, separator) => {
+    const v = Number(un(value)) || 0;
+    const d = decimals === undefined || decimals === null ? 0 : Math.max(0, Math.min(20, Math.trunc(Number(un(decimals)) || 0)));
+    const sep = separator === undefined || separator === null ? "," : String(separator);
+    const neg = v < 0;
+    const fixed = Math.abs(v).toFixed(d);
+    const dot = fixed.indexOf(".");
+    const whole = dot < 0 ? fixed : fixed.slice(0, dot);
+    const frac = dot < 0 ? "" : fixed.slice(dot + 1);
+    const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    return (neg ? "-" : "") + grouped + (frac ? "." + frac : "");
+  };
+  const numParse = (text) => {
+    const raw = String(text === undefined || text === null ? "" : text).trim();
+    if (!raw) return new Result(false, "no number in empty text");
+    const cleaned = raw.replace(/[\s,_]/g, "");
+    if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(cleaned)) return new Result(false, `not a number: "${raw}"`);
+    return new Result(true, Number(cleaned));
+  };
+  const numRound = (value, decimals) => {
+    const v = Number(un(value)) || 0;
+    const d = decimals === undefined || decimals === null ? 0 : Math.trunc(Number(un(decimals)) || 0);
+    const f = Math.pow(10, d);
+    const scaled = v * f;
+    const rounded = (scaled < 0 ? -1 : 1) * Math.round(Math.abs(scaled));
+    return rounded / f;
+  };
+  const numBaseOf = (base, what) => {
+    const b = base === undefined || base === null ? 10 : Math.trunc(Number(un(base)) || 0);
+    if (b < 2 || b > 36) throw new OrcaError("E9002", `${what}: base must be 2 to 36, got ${b}`, 0);
+    return b;
+  };
+  const numOrdinal = (n) => {
+    const v = Math.trunc(Number(un(n)) || 0);
+    const abs = Math.abs(v);
+    const tens = abs % 100;
+    const suffix = tens >= 11 && tens <= 13 ? "th"
+      : abs % 10 === 1 ? "st"
+        : abs % 10 === 2 ? "nd"
+          : abs % 10 === 3 ? "rd" : "th";
+    return `${v}${suffix}`;
+  };
+
+  /* ---- std.escape: text that has to survive a trip through another format ---- */
+  const escHtml = (text) => String(text === undefined || text === null ? "" : text)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const escHtmlBack = (text) => String(text === undefined || text === null ? "" : text)
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  const escJson = (text) => JSON.stringify(String(text === undefined || text === null ? "" : text)).slice(1, -1);
+  const escShell = (text) => "'" + String(text === undefined || text === null ? "" : text).replace(/'/g, "'\\''") + "'";
+
   const STDLIB = {
     fs: {
       write_text: (p, t) => { MEMFS.set(String(p), String(t)); return new Result(true, null); },
@@ -3137,6 +3193,34 @@ export function run(src, opts = {}) {
         const body = tomlWrite(table, []);
         return body ? body + "\n" : "";
       },
+    },
+    number: {
+      format: (v, decimals, separator) => numFormat(v, decimals, separator),
+      parse: (t) => numParse(t),
+      round: (v, decimals) => numRound(v, decimals),
+      base: (v, base) => {
+        const b = numBaseOf(base, "number.base");
+        return Math.trunc(Number(un(v)) || 0).toString(b);
+      },
+      from_base: (t, base) => {
+        const b = numBaseOf(base, "number.from_base");
+        const raw = String(t === undefined || t === null ? "" : t).trim().toLowerCase().replace(/_/g, "");
+        const digits = raw.replace(/^[+-]/, "");
+        if (!digits) return new Result(false, `not a base ${b} number: "${raw}"`);
+        for (const ch of digits) {
+          const d = parseInt(ch, 36);
+          if (Number.isNaN(d) || d >= b) return new Result(false, `not a base ${b} number: "${raw}"`);
+        }
+        return new Result(true, parseInt(raw, b));
+      },
+      clamp: (v, lo, hi) => Math.min(Math.max(Number(un(v)) || 0, Number(un(lo))), Number(un(hi))),
+      ordinal: (n) => numOrdinal(n),
+    },
+    escape: {
+      html: (t) => escHtml(t),
+      html_unescape: (t) => escHtmlBack(t),
+      json: (t) => escJson(t),
+      shell: (t) => escShell(t),
     },
   };
   const fieldsText = (opts) => {
