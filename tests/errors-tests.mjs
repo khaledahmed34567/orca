@@ -69,5 +69,14 @@ const arHtml = formatErrorHtml(runtime.error, "let count = 1\nsay coutn", { file
 check("html in arabic", arHtml.includes("تحذير") || arHtml.includes("خطأ"), true);
 check("report is data", errorReport(runtime.error, "let count = 1\nsay coutn", { file: "y.orca" }).snippet.caretAt, 4);
 
+// division by zero is an error for /, // and %, and the caret sits on the operator
+for (const [name, src] of [["slash", "say 1 / 0"], ["integer divide", "say 1 // 0"], ["modulo", "say 1 % 0"]]) {
+  const r = run(src);
+  check(`${name} is E1305`, r.error && r.error.code, "E1305");
+  check(`${name} column`, r.error && r.error.col, 7);
+  check(`${name} says zero`, formatError(r.error, src, { file: "t.orca" }).includes("Division by zero"), true);
+}
+check("integer divide still works", run("say 7 // 2").out.join(""), "3");
+
 console.log(`errors: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

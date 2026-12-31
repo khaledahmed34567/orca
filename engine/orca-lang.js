@@ -2816,9 +2816,9 @@ export function run(src, opts = {}) {
           case "+": return typeof na === "string" || typeof nb === "string" ? fmt(a) + fmt(b) : flIf(na + nb, anyFl);
           case "-": return flIf(na - nb, anyFl);
           case "*": return flIf(na * nb, anyFl);
-          case "/": return nb === 0 ? (() => { throw new OrcaError("E1305", "division by zero", n.line); })() : new Fl(na / nb);
-          case "//": return Math.floor(na / nb);
-          case "%": return na % nb;
+          case "/": return nb === 0 ? (() => { throw new OrcaError("E1305", "division by zero", n.line, n.col); })() : new Fl(na / nb);
+          case "//": return nb === 0 ? (() => { throw new OrcaError("E1305", "division by zero", n.line, n.col); })() : Math.floor(na / nb);
+          case "%": return nb === 0 ? (() => { throw new OrcaError("E1305", "division by zero", n.line, n.col); })() : na % nb;
           case "<<": return Math.trunc(na) << Math.trunc(nb);
           case ">>": return Math.trunc(na) >> Math.trunc(nb);
           case "**": return flIf(na ** nb, anyFl);
