@@ -1,5 +1,5 @@
 // Error messages: line, column, the source line with a caret, and the advice.
-import { run, parse, formatError, explainError } from "../engine/orca-lang.js";
+import { run, parse, formatError, formatErrorHtml, errorReport, explainError } from "../engine/orca-lang.js";
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -56,6 +56,18 @@ const deep = run("let a = 1\nlet b = 2\nsay a + b + missing");
 const deepText = formatError(deep.error, "let a = 1\nlet b = 2\nsay a + b + missing", { file: "d.orca" });
 check("caret column", deepText.split("\n")[2].indexOf("^"), 18);
 check("error line", deep.error.line, 3);
+
+// the HTML block carries the same report, with every piece escaped
+const html = formatErrorHtml(runtime.error, "let count = 1\nsay coutn", { file: "y.orca" });
+check("html opens as a pre", html.startsWith('<pre class="orca-error">'), true);
+check("html has the caret", html.includes('<span class="orca-error-caret">^^^^^</span>'), true);
+check("html escapes the message", html.includes("&quot;coutn&quot;"), true);
+const hostile = formatErrorHtml({ code: "E9000", message: 'a < b & "c"', line: 1, col: 1 }, "say 1 < 2", { file: "x<y>.orca" });
+check("html escapes every piece", hostile.includes("x&lt;y&gt;.orca") && hostile.includes("say 1 &lt; 2") && hostile.includes("a &lt; b &amp; &quot;c&quot;"), true);
+check("html has no raw angle bracket from the program", /say 1 < 2/.test(hostile), false);
+const arHtml = formatErrorHtml(runtime.error, "let count = 1\nsay coutn", { file: "y.orca", lang: "ar" });
+check("html in arabic", arHtml.includes("تحذير") || arHtml.includes("خطأ"), true);
+check("report is data", errorReport(runtime.error, "let count = 1\nsay coutn", { file: "y.orca" }).snippet.caretAt, 4);
 
 console.log(`errors: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

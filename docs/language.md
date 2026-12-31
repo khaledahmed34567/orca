@@ -136,7 +136,14 @@ node cli/orca.mjs run  examples/hello.orca     # run a program
 node cli/orca.mjs test examples/library.orca   # run its test blocks
 node cli/orca.mjs check examples/hello.orca    # parse only
 node cli/orca.mjs fmt  examples/hello.orca     # rewrite it in the house style
+node cli/orca.mjs lint examples/library.orca   # look for the usual mistakes
 ```
+
+`lint` reports four things, each with the same line, column and caret an error has:
+a name that is declared and never read (`L1001`), a `Result` that nobody handles
+(`L1002`), a comparison with `none` on something that is not an Option (`L1003`), and
+a `let` that never changes, where `const` says it better (`L1004`). It exits 1 when it
+finds something, so it fits in a commit hook. `fmt -` and `lint -` read standard input.
 
 `fmt` puts the file in the layout the book uses: four spaces per level, one blank
 line between top-level declarations, no trailing spaces, one space where the grammar

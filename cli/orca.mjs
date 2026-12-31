@@ -7,7 +7,7 @@
  *   then the shell's $LANG, then English).
  */
 import fs from "node:fs";
-import { run, parse, format, formatError } from "../engine/orca-lang.js";
+import { run, parse, format, lint, formatError } from "../engine/orca-lang.js";
 
 const argv = process.argv.slice(2);
 const shellLang = String(process.env.LANG || "").toLowerCase();
@@ -29,28 +29,42 @@ for (let i = 0; i < argv.length; i++) {
 
 const [cmd, file] = positional;
 if (!cmd || !file) {
-  console.error("usage: orca run <file.orca> | orca test <file.orca> | orca check <file.orca> | orca fmt [--check] <file.orca> [--lang ar|en]");
+  console.error("usage: orca run|test|check|lint <file.orca> | orca fmt [--check] <file.orca> | use - for stdin  [--lang ar|en]");
   process.exit(2);
 }
+const label = file === "-" ? "<stdin>" : file;
 let src;
 try {
-  src = fs.readFileSync(file, "utf8");
+  src = file === "-" ? fs.readFileSync(0, "utf8") : fs.readFileSync(file, "utf8");
 } catch (e) {
-  console.error(`orca: cannot read ${file}`);
+  console.error(`orca: cannot read ${label}`);
   process.exit(2);
 }
 
-const show = (err) => console.error(formatError(err, src, { file, lang: flags.lang, color: flags.color }));
+const show = (err) => console.error(formatError(err, src, { file: label, lang: flags.lang, color: flags.color }));
 
 if (cmd === "check") {
   try {
     parse(src);
-    console.log(`${file}: ok`);
+    console.log(`${label}: ok`);
     process.exit(0);
   } catch (e) {
     show(e);
     process.exit(1);
   }
+}
+
+if (cmd === "lint") {
+  let report;
+  try {
+    report = lint(src);
+  } catch (e) {
+    show(e);
+    process.exit(1);
+  }
+  for (const finding of report.findings) show(finding);
+  console.log(`${label}: ${report.count} warning${report.count === 1 ? "" : "s"}`);
+  process.exit(report.count ? 1 : 0);
 }
 
 if (cmd === "fmt") {
@@ -62,6 +76,10 @@ if (cmd === "fmt") {
     process.exit(1);
   }
   const formatted = format(src);
+  if (file === "-") {
+    process.stdout.write(formatted);
+    process.exit(0);
+  }
   if (formatted === src) {
     console.log(`${file}: already formatted`);
     process.exit(0);

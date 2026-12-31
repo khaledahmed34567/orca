@@ -3585,8 +3585,27 @@ const ERROR_TEXT = {
 };
 
 const LABELS = {
-  en: { error: "error", what: "what happened", fix: "what to do", did: "Did you mean", end: "?" },
-  ar: { error: "خطأ", what: "إيه اللي حصل", fix: "اعمل إيه", did: "يمكن تقصد", end: "؟" },
+  en: { error: "error", warn: "warning", what: "what happened", fix: "what to do", did: "Did you mean", end: "?" },
+  ar: { error: "خطأ", warn: "تحذير", what: "إيه اللي حصل", fix: "اعمل إيه", did: "يمكن تقصد", end: "؟" },
+};
+
+const LINT_TEXT = {
+  L1001: {
+    en: { what: "This name is declared and then never read.", fix: "Use it, or remove the line that declares it." },
+    ar: { what: "الاسم ده متعرّف وبعدها ما اتقريش ولا مرة.", fix: "استخدمه، أو امسح السطر اللي بيعرّفه." },
+  },
+  L1002: {
+    en: { what: "A Result is returned here and nobody looks at it, so an error would pass silently.", fix: "Handle it: `let x = call() catch |e| ...`, `call()?`, or assert_ok(call())." },
+    ar: { what: "دالة بترجع Result والنتيجة مش بيتعمل بيها حاجة، فالخطأ هيعدي في صمت.", fix: "عالجها: let x = call() catch |e| ...، أو call()?، أو assert_ok(call())." },
+  },
+  L1003: {
+    en: { what: "This value is compared with none, but none is only what an Option can be.", fix: "For a Result use catch or ?, and for a plain value compare with what it can really be." },
+    ar: { what: "القيمة دي بتتقارن بـnone، والـnone مالهاش معنى غير مع Option.", fix: "لو Result استخدم catch أو ?، ولو قيمة عادية قارنها بحاجة ممكن تكونها فعلًا." },
+  },
+  L1004: {
+    en: { what: "This binding is declared with let and never changes.", fix: "Write const instead: it says the value stays, and the compiler can check it." },
+    ar: { what: "المتغير ده متعرّف بـlet وعمره ما بيتغير.", fix: "اكتبه const: بيقول إن القيمة ثابتة، والمترجم يقدر يتأكد." },
+  },
 };
 
 /* the closest name in a pool, so a typo is named instead of only rejected */
@@ -3663,7 +3682,8 @@ export function explainError(err, lang) {
   const code = err && err.code ? err.code : "E9000";
   const use = pickLang(lang);
   const labels = LABELS[use];
-  const entry = ERROR_TEXT[code] ? (ERROR_TEXT[code][use] || ERROR_TEXT[code].en) : null;
+  const table = ERROR_TEXT[code] || LINT_TEXT[code];
+  const entry = table ? (table[use] || table.en) : null;
   const message = String((err && err.message) || "");
   let what = entry ? entry.what : (use === "ar" ? "حصل خطأ في تنفيذ البرنامج." : "The program hit an error.");
   let fix = entry ? entry.fix : (use === "ar" ? "اقرا الرسالة وحدد مكان الغلط." : "Read the message and start from the place the caret points at.");
@@ -3715,8 +3735,15 @@ export function explainError(err, lang) {
 
 const expandTabs = (line) => String(line).replace(/\t/g, "    ");
 
-/* the source line, a caret under the place at fault, then the two sentences */
-export function formatError(err, src, opts = {}) {
+const escapeHtml = (text) => String(text)
+  .replace(/&/g, "&amp;")
+  .replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;")
+  .replace(/'/g, "&#39;");
+
+/* the error as data, so a text block and an HTML block say the same thing */
+export function errorReport(err, src, opts = {}) {
   const lang = pickLang(opts.lang);
   const labels = LABELS[lang];
   const info = explainError(err, lang);
@@ -3725,11 +3752,15 @@ export function formatError(err, src, opts = {}) {
   const message = String((err && err.message) || "");
   const line = Number(err && err.line) || 0;
   const col = Number(err && err.col) || 0;
-  const out = [];
-
-  const at = line ? `:${line}${col ? `:${col}` : ""}` : "";
-  out.push(`${file}${at}: ${labels.error} ${code}: ${message}`);
-
+  const kind = String(code).startsWith("L") ? labels.warn : labels.error;
+  const report = {
+    file, lang, code, message, line, col,
+    labels, kind,
+    header: `${file}${line ? `:${line}${col ? `:${col}` : ""}` : ""}: ${kind} ${code}: ${message}`,
+    snippet: null,
+    what: info.what,
+    fix: info.fix,
+  };
   if (line && typeof src === "string" && src.length) {
     const lines = src.replace(/\r\n?/g, "\n").split("\n");
     const raw = lines[line - 1];
@@ -3747,18 +3778,186 @@ export function formatError(err, src, opts = {}) {
         caretAt -= from;
       }
       const width = Math.max(1, Math.min(Number(err && err.len) || 1, Math.max(1, text.length - caretAt)));
-      const num = String(line);
-      const pad = " ".repeat(num.length);
-      out.push(`  ${num} | ${lead}${text}${tail}`);
-      out.push(`  ${pad} | ${" ".repeat(lead ? caretAt + 1 : caretAt)}${"^".repeat(width)}`);
+      report.snippet = {
+        number: line,
+        text: lead + text + tail,
+        caretAt: lead ? caretAt + 1 : caretAt,
+        width,
+      };
     }
   }
-  out.push(`  ${labels.what}: ${info.what}`);
-  out.push(`  ${labels.fix}: ${info.fix}`);
+  return report;
+}
+
+/* the block as HTML: every piece escaped, so a page can show it as it is */
+export function formatErrorHtml(err, src, opts = {}) {
+  const r = errorReport(err, src, opts);
+  const num = r.snippet ? String(r.snippet.number) : "";
+  const pad = " ".repeat(num.length);
+  const rows = [`<span class="orca-error-head">${escapeHtml(r.header)}</span>`];
+  if (r.snippet) {
+    rows.push(`  ${escapeHtml(num)} | ${escapeHtml(r.snippet.text)}`);
+    rows.push(`  ${escapeHtml(pad)} | ${" ".repeat(r.snippet.caretAt)}<span class="orca-error-caret">${"^".repeat(r.snippet.width)}</span>`);
+  }
+  rows.push(`  <span class="orca-error-label">${escapeHtml(r.labels.what)}:</span> ${escapeHtml(r.what)}`);
+  rows.push(`  <span class="orca-error-label">${escapeHtml(r.labels.fix)}:</span> ${escapeHtml(r.fix)}`);
+  return `<pre class="orca-error">${rows.join("\n")}</pre>`;
+}
+
+/* the source line, a caret under the place at fault, then the two sentences */
+export function formatError(err, src, opts = {}) {
+  if (opts.format === "html") return formatErrorHtml(err, src, opts);
+  const r = errorReport(err, src, opts);
+  const out = [r.header];
+  if (r.snippet) {
+    const num = String(r.snippet.number);
+    const pad = " ".repeat(num.length);
+    out.push(`  ${num} | ${r.snippet.text}`);
+    out.push(`  ${pad} | ${" ".repeat(r.snippet.caretAt)}${"^".repeat(r.snippet.width)}`);
+  }
+  out.push(`  ${r.labels.what}: ${r.what}`);
+  out.push(`  ${r.labels.fix}: ${r.fix}`);
   const text = out.join("\n");
   if (!opts.color) return text;
   const red = "\u001b[31m", bold = "\u001b[1m", off = "\u001b[0m";
-  return text.replace(`${labels.error} ${code}`, `${bold}${red}${labels.error} ${code}${off}`);
+  return text.replace(`${r.kind} ${r.code}`, `${bold}${red}${r.kind} ${r.code}${off}`);
+}
+
+/* ---------------------------------------------------------------- lint
+   Four things that are almost always a mistake: a name nobody reads, a Result
+   nobody handles, a comparison with none, and a let that could be const. A
+   finding has the same shape as an error, so formatError() shows it as well. */
+
+const LINT_RESULT = /^Result\b/;
+
+export function lint(src, opts = {}) {
+  const program = parse(src);
+  const findings = [];
+  const decls = [];
+  const uses = new Map();
+  const writes = new Set();
+  const receivers = new Set();
+  const asArgument = new Set();
+  const resultFns = new Set();
+  const resultLocals = new Set();
+
+  /* first pass: which functions promise a Result */
+  const collectFns = (n) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) { n.forEach(collectFns); return; }
+    if (n.k === "fn" && n.ret && LINT_RESULT.test(String(n.ret))) resultFns.add(n.name);
+    for (const [key, v] of Object.entries(n)) {
+      if (key === "k" || key === "line" || key === "col") continue;
+      if (v && typeof v === "object") collectFns(v);
+    }
+  };
+  collectFns(program);
+
+  const use = (name) => { if (typeof name === "string") uses.set(name, (uses.get(name) || 0) + 1); };
+  const sourceLines = String(src === undefined || src === null ? "" : src).replace(/\r\n?/g, "\n").split("\n");
+  const nameCol = (node, name) => {
+    const row = sourceLines[(node.line || 1) - 1] || "";
+    const at2 = row.indexOf(String(name), Math.max(0, (node.col || 1) - 1));
+    return at2 < 0 ? (node.col || 0) : at2 + 1;
+  };
+  const at = (code, message, node, len, col) => findings.push({
+    code, message,
+    line: node.line || 0,
+    col: col === undefined ? (node.col || 0) : col,
+    len: len === undefined ? Math.max(1, String(node.name || "").length) : len,
+    severity: "warning",
+  });
+  const isResultCall = (n) => Boolean(n && n.k === "call" && n.fn && n.fn.k === "id" && resultFns.has(n.fn.name));
+
+  const walk = (n) => {
+    if (!n || typeof n !== "object") return;
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    switch (n.k) {
+      case "let":
+      case "const": {
+        decls.push(n);
+        if (n.value) {
+          walk(n.value);
+          if (isResultCall(n.value)) resultLocals.add(n.name);
+        }
+        return;
+      }
+      case "assign": {
+        if (n.target && n.target.k === "id") writes.add(n.target.name);
+        walk(n.target);
+        walk(n.value);
+        return;
+      }
+      case "id": use(n.name); return;
+      case "interp": {
+        for (const part of n.parts || []) {
+          if (part && typeof part.expr === "string") {
+            for (const m of part.expr.matchAll(/[\p{L}_][\p{L}\p{N}_]*/gu)) use(m[0]);
+          }
+        }
+        return;
+      }
+      case "method": {
+        if (n.obj && n.obj.k === "id") receivers.add(n.obj.name);
+        walk(n.obj);
+        (n.args || []).forEach(walk);
+        (n.named || []).forEach((pair) => walk(pair[1]));
+        return;
+      }
+      case "call": {
+        walk(n.fn);
+        (n.args || []).forEach((arg) => { if (arg && arg.k === "id") asArgument.add(arg.name); walk(arg); });
+        (n.named || []).forEach((pair) => walk(pair[1]));
+        return;
+      }
+      case "expr": {
+        if (isResultCall(n.value)) {
+          const name = n.value.fn.name;
+          at("L1002", `the Result from "${name}" is dropped here`, n.value.fn, String(name).length);
+        }
+        walk(n.value);
+        return;
+      }
+      case "bin": {
+        if ((n.op === "==" || n.op === "!=") && n.right && n.right.k === "lit" && n.right.v === null) {
+          const left = n.left || {};
+          const looksWrong = (left.k === "id" && resultLocals.has(left.name))
+            || (left.k === "lit" && left.v !== null)
+            || left.k === "list" || left.k === "map";
+          if (looksWrong) {
+            const what = left.k === "id" ? `"${left.name}"` : "this value";
+            at("L1003", `${what} is compared with none`, n.left || n, left.k === "id" ? String(left.name).length : 1);
+          }
+        }
+        walk(n.left);
+        walk(n.right);
+        return;
+      }
+      default: {
+        for (const [key, v] of Object.entries(n)) {
+          if (key === "k" || key === "line" || key === "col") continue;
+          if (v && typeof v === "object") walk(v);
+        }
+      }
+    }
+  };
+  walk(program);
+
+  const literalish = (n) => Boolean(n && (n.k === "lit" || n.k === "interp" || n.k === "list" || n.k === "map"));
+  for (const decl of decls) {
+    const name = decl.name;
+    if (typeof name !== "string" || name.startsWith("_")) continue;
+    const read = uses.get(name) || 0;
+    if (read === 0) {
+      at("L1001", `"${name}" is declared here and never used`, decl, name.length, nameCol(decl, name));
+      continue;
+    }
+    if (decl.k === "let" && literalish(decl.value) && !writes.has(name) && !receivers.has(name) && !asArgument.has(name)) {
+      at("L1004", `"${name}" is declared with let and never changes`, decl, name.length, nameCol(decl, name));
+    }
+  }
+  findings.sort((a, b) => (a.line - b.line) || (a.col - b.col));
+  return { findings, count: findings.length };
 }
 
 /* ---------------------------------------------------------------- formatting
@@ -3855,4 +4054,4 @@ export function format(src, opts = {}) {
   return lines.length ? lines.join("\n") + "\n" : "";
 }
 
-if (typeof window !== "undefined") window.OrcaLang = { run, formatError, explainError, format, tokenize };
+if (typeof window !== "undefined") window.OrcaLang = { run, formatError, formatErrorHtml, errorReport, explainError, format, tokenize, lint };
