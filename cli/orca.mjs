@@ -7,19 +7,21 @@
  *   then the shell's $LANG, then English).
  */
 import fs from "node:fs";
-import { run, parse, formatError } from "../engine/orca-lang.js";
+import { run, parse, format, formatError } from "../engine/orca-lang.js";
 
 const argv = process.argv.slice(2);
 const shellLang = String(process.env.LANG || "").toLowerCase();
 const flags = {
   lang: process.env.ORCA_LANG || (shellLang.startsWith("ar") ? "ar" : "en"),
   color: Boolean(process.stderr.isTTY),
+  check: false,
 };
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--lang") { flags.lang = argv[++i] || flags.lang; continue; }
   if (a.startsWith("--lang=")) { flags.lang = a.slice("--lang=".length); continue; }
+  if (a === "--check") { flags.check = true; continue; }
   if (a === "--color") { flags.color = true; continue; }
   if (a === "--no-color") { flags.color = false; continue; }
   positional.push(a);
@@ -27,7 +29,7 @@ for (let i = 0; i < argv.length; i++) {
 
 const [cmd, file] = positional;
 if (!cmd || !file) {
-  console.error("usage: orca run <file.orca> | orca test <file.orca> | orca check <file.orca> [--lang ar|en]");
+  console.error("usage: orca run <file.orca> | orca test <file.orca> | orca check <file.orca> | orca fmt [--check] <file.orca> [--lang ar|en]");
   process.exit(2);
 }
 let src;
@@ -49,6 +51,28 @@ if (cmd === "check") {
     show(e);
     process.exit(1);
   }
+}
+
+if (cmd === "fmt") {
+  /* never reformat a file that does not parse: the layout would be a guess */
+  try {
+    parse(src);
+  } catch (e) {
+    show(e);
+    process.exit(1);
+  }
+  const formatted = format(src);
+  if (formatted === src) {
+    console.log(`${file}: already formatted`);
+    process.exit(0);
+  }
+  if (flags.check) {
+    console.log(`${file}: would reformat`);
+    process.exit(1);
+  }
+  fs.writeFileSync(file, formatted);
+  console.log(`${file}: formatted`);
+  process.exit(0);
 }
 
 const result = run(src, { reportTests: cmd === "test" });

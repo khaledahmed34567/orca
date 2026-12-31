@@ -47,7 +47,7 @@ export class OrcaError extends Error {
 const isIdentStart = (ch) => ch === "_" || /[\p{L}]/u.test(ch);
 const isIdentChar = (ch) => ch === "_" || /[\p{L}\p{N}\p{M}]/u.test(ch);
 
-export function tokenize(src) {
+export function tokenize(src, opts = {}) {
   src = src.replace(/\r\n?/g, "\n");
   const toks = [];
   let i = 0, line = 1, col = 1;
@@ -55,7 +55,8 @@ export function tokenize(src) {
   let brackets = 0;
   const indents = [0];
 
-  const push = (kind, value, l = line) => toks.push({ kind, value, line: l, col });
+  const trivia = Boolean(opts && opts.trivia);
+  const push = (kind, value, l = line, raw = null) => toks.push({ kind, value, line: l, col, raw });
 
   const handleIndent = () => {
     let width = 0;
@@ -86,14 +87,21 @@ export function tokenize(src) {
     const ch = src[i];
     if (ch === " " || ch === "\t") { i++; col++; continue; }
     if (ch === "#") {
+      const startLine = line, startCol = col;
       if (src.startsWith("##", i)) {
         const end = src.indexOf("##", i + 2);
         const stop = end === -1 ? src.length : end + 2;
+        const text = src.slice(i, stop);
         for (let k = i; k < stop; k++) { if (src[k] === "\n") { line++; col = 1; } }
         i = stop;
+        if (trivia) toks.push({ kind: "COMMENT", value: text, line: startLine, col: startCol, raw: text });
         continue;
       }
       while (i < src.length && src[i] !== "\n") { i++; col++; }
+      if (trivia) {
+        const text = src.slice(startCol - 1 < 0 ? 0 : i - (col - startCol), i);
+        toks.push({ kind: "COMMENT", value: text, line: startLine, col: startCol, raw: text });
+      }
       continue;
     }
     if (ch === "\n") {
@@ -110,7 +118,7 @@ export function tokenize(src) {
         const v = /[xX]/.test(raw[1]) ? parseInt(raw.slice(2).replace(/_/g, ""), 16)
           : /[bB]/.test(raw[1]) ? parseInt(raw.slice(2).replace(/_/g, ""), 2)
           : parseInt(raw.slice(2).replace(/_/g, ""), 8);
-        push("INT", v); col += j - i; i = j; continue;
+        push("INT", v, line, raw); col += j - i; i = j; continue;
       }
       while (j < src.length && /[0-9_]/.test(src[j])) j++;
       let isFloat = false;
@@ -122,8 +130,9 @@ export function tokenize(src) {
         isFloat = true; j += 2;
         while (j < src.length && /[0-9_]/.test(src[j])) j++;
       }
-      raw = src.slice(i, j).replace(/_/g, "");
-      push(isFloat ? "FLOAT" : "INT", isFloat ? parseFloat(raw) : parseInt(raw, 10));
+      const rawText = src.slice(i, j);
+      raw = rawText.replace(/_/g, "");
+      push(isFloat ? "FLOAT" : "INT", isFloat ? parseFloat(raw) : parseInt(raw, 10), line, rawText);
       col += j - i; i = j; continue;
     }
     if (ch === '"' || ch === "'") {
@@ -156,7 +165,7 @@ export function tokenize(src) {
       }
       if (j >= src.length) throw new OrcaError("E0009", "this string is not closed", line, startCol);
       if (buf) parts.push({ text: buf });
-      push(q === "'" && parts.length === 1 ? "CHAR" : "STRING", { parts }, line);
+      push(q === "'" && parts.length === 1 ? "CHAR" : "STRING", { parts }, line, src.slice(i, j + 1));
       col += j - i; i = j + 1; continue;
     }
     /* r"\d+" — a raw string: every character is taken as written, with no
@@ -169,7 +178,7 @@ export function tokenize(src) {
         buf += src[j]; j++;
       }
       if (j >= src.length) throw new OrcaError("E0009", "this raw string is not closed", line, startCol);
-      push("STRING", { parts: buf ? [{ text: buf }] : [] }, line);
+      push("STRING", { parts: buf ? [{ text: buf }] : [] }, line, src.slice(i, j + 1));
       col += j - i; i = j + 1; continue;
     }
     /* b"orca" — a byte string literal */
@@ -181,14 +190,14 @@ export function tokenize(src) {
       let j = i;
       while (j < src.length && isIdentChar(src[j])) j++;
       const w = src.slice(i, j);
-      push(KEYWORDS.has(w) ? "KW" : "IDENT", w);
+      push(KEYWORDS.has(w) ? "KW" : "IDENT", w, line, w);
       col += j - i; i = j; continue;
     }
     const op = OPS.find((o) => src.startsWith(o, i));
     if (op) {
       if ("([{".includes(op)) brackets++;
       if (")]}".includes(op)) brackets = Math.max(0, brackets - 1);
-      push("OP", op);
+      push("OP", op, line, op);
       i += op.length; col += op.length; continue;
     }
     throw new OrcaError("E0005", `unexpected character "${ch}"`, line, col);
@@ -3752,4 +3761,98 @@ export function formatError(err, src, opts = {}) {
   return text.replace(`${labels.error} ${code}`, `${bold}${red}${labels.error} ${code}${off}`);
 }
 
-if (typeof window !== "undefined") window.OrcaLang = { run, formatError, explainError };
+/* ---------------------------------------------------------------- formatting
+   format() rewrites a program with the layout the book uses: four spaces per
+   level, one blank line between top-level declarations, no trailing spaces, one
+   space where the grammar needs a separator. It never touches the inside of a
+   string, and it is idempotent: format(format(x)) === format(x). */
+
+const FMT_NO_SPACE_BEFORE = new Set([")", "]", "}", ",", ":", ".", "?"]);
+const FMT_NO_SPACE_AFTER = new Set(["(", "[", "{", ".", "@"]);
+const FMT_TIGHT = new Set(["..", "..<"]);
+const FMT_TOP_DECL = new Set(["fn", "struct", "enum", "impl", "trait", "test", "pub"]);
+
+const fmtGap = (prev, next) => (next.col > prev.col + String(prev.raw || "").length);
+
+const fmtSpaceBetween = (prev, next) => {
+  if (!prev) return false;
+  if (next.kind === "COMMENT") return true;
+  const p = prev.value, n = next.value;
+  /* | is a closure delimiter and a pattern alternative, and < > are either a
+     comparison or a type parameter: keep what the author wrote there */
+  if (p === "|" || n === "|" || p === "<" || n === "<" || p === ">" || n === ">") return fmtGap(prev, next);
+  if (FMT_NO_SPACE_BEFORE.has(n)) return false;
+  if (FMT_NO_SPACE_AFTER.has(p)) return false;
+  if (FMT_TIGHT.has(p) || FMT_TIGHT.has(n)) return false;
+  if (n === "(" || n === "[") {
+    if (prev.kind === "IDENT" || p === ")" || p === "]") return false;
+    if (prev.kind === "KW") return fmtGap(prev, next);
+    return true;
+  }
+  if (p === "," || p === ":") return true;
+  if ((p === "-" || p === "+") && prev.unary) return false;
+  return true;
+};
+
+const fmtUnary = (pieces, tk) => {
+  if (tk.value !== "-" && tk.value !== "+") return false;
+  const prev = pieces[pieces.length - 1];
+  if (!prev) return true;
+  if (prev.kind === "KW") return true;
+  if (prev.value === "," || prev.value === ":") return true;
+  if (prev.kind === "OP") return !(prev.value === ")" || prev.value === "]" || prev.value === "}");
+  return false;
+};
+
+export function format(src, opts = {}) {
+  const text = String(src === undefined || src === null ? "" : src).replace(/\r\n?/g, "\n");
+  const toks = tokenize(text, { trivia: true });
+  const width = opts.indent === undefined ? 4 : Math.max(1, Math.trunc(Number(opts.indent) || 4));
+  const unit = " ".repeat(width);
+  const lines = [];
+  let pieces = [];
+  let depth = 0;
+  let lineDepth = 0;
+  let blanks = 0;
+
+  const flush = () => {
+    if (!pieces.length) return;
+    let body = "";
+    pieces.forEach((piece, i) => {
+      body += (i && fmtSpaceBetween(pieces[i - 1], piece) ? " " : "") + String(piece.raw);
+    });
+    lines.push((unit.repeat(lineDepth) + body).replace(/\s+$/, ""));
+    pieces = [];
+  };
+
+  const startLine = (tk) => {
+    lineDepth = depth;
+    const lastBlank = lines.length === 0 || lines[lines.length - 1] === "";
+    if (blanks >= 2 && !lastBlank) lines.push("");
+    if (blanks === 1 && !lastBlank && depth === 0 && tk.kind === "KW" && FMT_TOP_DECL.has(tk.value)) lines.push("");
+    blanks = 0;
+  };
+
+  for (const tk of toks) {
+    if (tk.kind === "NEWLINE") { flush(); blanks++; continue; }
+    if (tk.kind === "INDENT") { flush(); depth++; continue; }
+    if (tk.kind === "DEDENT") { flush(); depth = Math.max(0, depth - 1); continue; }
+    if (tk.kind === "EOF") break;
+    if (tk.kind === "COMMENT" && String(tk.raw).includes("\n")) {
+      flush();
+      startLine(tk);
+      const rows = String(tk.raw).split("\n");
+      rows.forEach((row, i) => lines.push(i === 0 ? unit.repeat(lineDepth) + row.replace(/\s+$/, "") : row.replace(/\s+$/, "")));
+      blanks = 0;
+      continue;
+    }
+    if (!pieces.length) startLine(tk);
+    pieces.push({ kind: tk.kind, value: tk.value, raw: tk.raw === null || tk.raw === undefined ? String(tk.value) : tk.raw, col: tk.col, unary: fmtUnary(pieces, tk) });
+  }
+  flush();
+  while (lines.length && lines[0] === "") lines.shift();
+  while (lines.length && lines[lines.length - 1] === "") lines.pop();
+  return lines.length ? lines.join("\n") + "\n" : "";
+}
+
+if (typeof window !== "undefined") window.OrcaLang = { run, formatError, explainError, format, tokenize };

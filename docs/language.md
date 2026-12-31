@@ -129,7 +129,23 @@ test "adds"
 
 `orca test file.orca` runs them and prints one summary line.
 
-## Errors
+## Tools
+
+```sh
+node cli/orca.mjs run  examples/hello.orca     # run a program
+node cli/orca.mjs test examples/library.orca   # run its test blocks
+node cli/orca.mjs check examples/hello.orca    # parse only
+node cli/orca.mjs fmt  examples/hello.orca     # rewrite it in the house style
+```
+
+`fmt` puts the file in the layout the book uses: four spaces per level, one blank
+line between top-level declarations, no trailing spaces, one space where the grammar
+needs a separator, comments where they were. It never touches the inside of a string,
+it refuses a file that does not parse, and it is idempotent: a second run changes
+nothing. `fmt --check` exits 1 when the file would change, which is what a commit hook
+wants. `--lang ar|en` (or `ORCA_LANG`) chooses the language of error messages.
+
+## Error messages
 
 An error names the file, the line and the column, prints that line with a caret under
 the place at fault, and says what happened and what to do next.
