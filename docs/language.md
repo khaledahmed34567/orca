@@ -137,6 +137,7 @@ node cli/orca.mjs test examples/library.orca   # run its test blocks
 node cli/orca.mjs check examples/hello.orca    # parse only
 node cli/orca.mjs fmt  examples/hello.orca     # rewrite it in the house style
 node cli/orca.mjs lint examples/library.orca   # look for the usual mistakes
+node cli/orca.mjs steps examples/hello.orca    # every line as it runs, and what each name held
 node cli/orca.mjs repl                         # a line at a time
 node cli/orca.mjs new my-app                   # a folder ready to run and test
 node cli/orca.mjs doc examples/ports.orca      # its comments as a page

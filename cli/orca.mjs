@@ -3,6 +3,7 @@
  *   node cli/orca.mjs run examples/library.orca
  *   node cli/orca.mjs test examples/library.orca     # runs the `test` blocks
  *   node cli/orca.mjs check examples/library.orca    # parse only
+ *   node cli/orca.mjs steps examples/hello.orca    # every line as it runs, with its names
  *   node cli/orca.mjs new my-app                     # a folder ready to run and test
  *   node cli/orca.mjs doc examples/ports.orca        # its comments as a Markdown page
  *   node cli/orca.mjs explain E1301                  # what an error code means
@@ -11,7 +12,7 @@
  *   then the shell's $LANG, then English).
  */
 import fs from "node:fs";
-import { run, parse, format, lint, formatError, explainError, VERSION } from "../engine/orca-lang.js";
+import { run, steps, parse, format, lint, formatError, explainError, VERSION } from "../engine/orca-lang.js";
 
 const argv = process.argv.slice(2);
 const shellLang = String(process.env.LANG || "").toLowerCase();
@@ -57,7 +58,7 @@ if (cmd === "new" && file) {
   process.exit(createProject(file));
 }
 if (!cmd || !file) {
-  console.error("usage: orca run|test|check|lint|doc <file.orca> | orca new <name> | orca explain <code> | orca version | orca fmt [--check] <file.orca> | orca repl | use - for stdin  [--lang ar|en]");
+  console.error("usage: orca run|steps|test|check|lint|doc <file.orca> | orca new <name> | orca explain <code> | orca version | orca fmt [--check] <file.orca> | orca repl | use - for stdin  [--lang ar|en]");
   process.exit(2);
 }
 const label = file === "-" ? "<stdin>" : file;
@@ -130,6 +131,21 @@ if (cmd === "fmt") {
   fs.writeFileSync(file, formatted);
   console.log(`${file}: formatted`);
   process.exit(0);
+}
+
+if (cmd === "steps") {
+  const r = steps(src), rows = src.split("\n");
+  let before = new Map(), said = 0;
+  for (const s of r.steps) {
+    for (; said < s.out; said++) console.log(`       > ${r.out[said]}`);
+    const now = new Map(s.vars.map(([k, v]) => [k, v])), news = [...now].filter(([k, v]) => before.get(k) !== v).map(([k, v]) => `${k} = ${v}`);
+    if (news.length) console.log(`         ${news.join(", ")}`);
+    if (s.line && !s.error) console.log(`${String(s.line).padStart(4)}   ${(rows[s.line - 1] || "").trim()}${s.in ? `    (in ${s.in})` : ""}`);
+    before = now;
+  }
+  if (r.cut) console.log(`       … the program goes on after ${r.steps.length} steps`);
+  if (r.error) show(r.error);
+  process.exit(r.ok ? 0 : 1);
 }
 
 if (cmd !== "run" && cmd !== "test") {
