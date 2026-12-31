@@ -138,6 +138,7 @@ node cli/orca.mjs check examples/hello.orca    # parse only
 node cli/orca.mjs fmt  examples/hello.orca     # rewrite it in the house style
 node cli/orca.mjs lint examples/library.orca   # look for the usual mistakes
 node cli/orca.mjs repl                         # a line at a time
+node tools/bench.mjs --against eb3087e         # the numbers behind a change
 ```
 
 `lint` reports four things, each with the same line, column and caret an error has:
@@ -151,6 +152,10 @@ the next, and an expression prints its value without `say`. A line that opens a 
 keeps reading until you leave an empty line. `:help` lists the commands, `:vars` shows
 the names you defined, `:reset` forgets them, `:quit` leaves. `createSession()` gives a
 tool the same session without the terminal.
+
+`tools/bench.mjs` runs six workloads (the project program, parsing, a million-step
+loop, recursion, a long list) and prints medians; `--against <commit>` reads the older
+engine out of git and prints both numbers with the change between them.
 
 `fmt` puts the file in the layout the book uses: four spaces per level, one blank
 line between top-level declarations, no trailing spaces, one space where the grammar
