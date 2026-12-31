@@ -2037,6 +2037,144 @@ export function run(src, opts = {}) {
     },
   };
 
+  /* ---- std.case: one set of words, several spellings ---- */
+  const caseWords = (text) => {
+    const raw = String(text === undefined || text === null ? "" : text);
+    const spaced = raw
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, "$1 $2")
+      .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2");
+    return spaced.split(/\s+/u).filter((w) => w.length > 0).map((w) => w.toLowerCase());
+  };
+  const caseCap = (w) => {
+    const chars = [...w];
+    return chars.length ? chars[0].toUpperCase() + chars.slice(1).join("") : w;
+  };
+
+  /* ---- std.duration: milliseconds in, words and ISO 8601 out ---- */
+  const DUR_UNITS = {
+    ms: 1, msec: 1, millisecond: 1, milliseconds: 1,
+    s: 1000, sec: 1000, secs: 1000, second: 1000, seconds: 1000,
+    m: 60000, min: 60000, mins: 60000, minute: 60000, minutes: 60000,
+    h: 3600000, hr: 3600000, hrs: 3600000, hour: 3600000, hours: 3600000,
+    d: 86400000, day: 86400000, days: 86400000,
+    w: 604800000, week: 604800000, weeks: 604800000,
+  };
+  const durParse = (text) => {
+    const raw = String(text === undefined || text === null ? "" : text).trim().toLowerCase();
+    if (!raw) return new Result(false, "no duration in empty text");
+    let sign = 1, body = raw;
+    if (body[0] === "-") { sign = -1; body = body.slice(1).trim(); }
+    else if (body[0] === "+") { body = body.slice(1).trim(); }
+    const re = /(\d+(?:\.\d+)?)\s*([a-z]+)/g;
+    let total = 0, seen = 0, m;
+    while ((m = re.exec(body)) !== null) {
+      const size = DUR_UNITS[m[2]];
+      if (!size) return new Result(false, `unknown unit "${m[2]}"`);
+      total += Number(m[1]) * size;
+      seen++;
+    }
+    if (!seen) return new Result(false, `no duration in "${raw}"`);
+    const leftover = body.replace(/(\d+(?:\.\d+)?)\s*([a-z]+)/g, "").trim();
+    if (leftover) return new Result(false, `cannot read "${leftover}"`);
+    return new Result(true, Math.round(sign * total));
+  };
+  const durFormat = (ms) => {
+    const value = Number(un(ms)) || 0;
+    const units = [["w", 604800000], ["d", 86400000], ["h", 3600000], ["m", 60000], ["s", 1000], ["ms", 1]];
+    let left = Math.round(Math.abs(value));
+    const parts = [];
+    for (const [name, size] of units) {
+      const q = Math.floor(left / size);
+      if (q) { parts.push(q + name); left -= q * size; }
+    }
+    return (value < 0 ? "-" : "") + (parts.length ? parts.join(" ") : "0ms");
+  };
+  const durIso = (ms) => {
+    const value = Number(un(ms)) || 0;
+    let left = Math.round(Math.abs(value));
+    const days = Math.floor(left / 86400000); left -= days * 86400000;
+    const hours = Math.floor(left / 3600000); left -= hours * 3600000;
+    const mins = Math.floor(left / 60000); left -= mins * 60000;
+    const secs = left / 1000;
+    let time = "";
+    if (hours) time += hours + "H";
+    if (mins) time += mins + "M";
+    if (secs || (!days && !hours && !mins)) {
+      const shown = Number.isInteger(secs) ? secs : Number(secs.toFixed(3));
+      time += shown + "S";
+    }
+    return (value < 0 ? "-" : "") + "P" + (days ? days + "D" : "") + (time ? "T" + time : "");
+  };
+  const durParseIso = (text) => {
+    const raw = String(text === undefined || text === null ? "" : text).trim();
+    const m = /^(-)?P(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i.exec(raw);
+    if (!m) return new Result(false, `not an ISO 8601 duration: "${raw}"`);
+    const [, sign, w, d, h, mi, sec] = m;
+    if (w === undefined && d === undefined && h === undefined && mi === undefined && sec === undefined) {
+      return new Result(false, `not an ISO 8601 duration: "${raw}"`);
+    }
+    const total = Number(w || 0) * 604800000 + Number(d || 0) * 86400000 +
+      Number(h || 0) * 3600000 + Number(mi || 0) * 60000 + Number(sec || 0) * 1000;
+    return new Result(true, Math.round((sign ? -1 : 1) * total));
+  };
+
+  /* ---- std.diff: what changed between two texts ---- */
+  const diffSplit = (text) => String(text === undefined || text === null ? "" : text).split("\n");
+  const diffOps = (a, b) => {
+    const A = diffSplit(a), B = diffSplit(b);
+    const n = A.length, m = B.length;
+    if (n * m > 4000000) throw new OrcaError("E9002", `diff is too large: ${n} x ${m} lines`, 0);
+    const w = m + 1;
+    const dp = new Uint32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        dp[i * w + j] = A[i] === B[j]
+          ? dp[(i + 1) * w + j + 1] + 1
+          : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+      }
+    }
+    const ops = [];
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (A[i] === B[j]) { ops.push({ kind: "same", text: A[i], aLine: i + 1, bLine: j + 1 }); i++; j++; }
+      else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) { ops.push({ kind: "del", text: A[i], aLine: i + 1, bLine: null }); i++; }
+      else { ops.push({ kind: "add", text: B[j], aLine: null, bLine: j + 1 }); j++; }
+    }
+    while (i < n) { ops.push({ kind: "del", text: A[i], aLine: i + 1, bLine: null }); i++; }
+    while (j < m) { ops.push({ kind: "add", text: B[j], aLine: null, bLine: j + 1 }); j++; }
+    return ops;
+  };
+  const diffOpMap = (o) => new Map([["kind", o.kind], ["text", o.text], ["a_line", o.aLine], ["b_line", o.bLine]]);
+  const diffUnified = (a, b, context) => {
+    const ctx = context === undefined || context === null ? 3 : Math.max(0, Math.trunc(Number(un(context)) || 0));
+    const ops = diffOps(a, b);
+    if (ops.every((o) => o.kind === "same")) return "";
+    const keep = new Array(ops.length).fill(false);
+    for (let k = 0; k < ops.length; k++) {
+      if (ops[k].kind === "same") continue;
+      const from = Math.max(0, k - ctx), to = Math.min(ops.length - 1, k + ctx);
+      for (let t = from; t <= to; t++) keep[t] = true;
+    }
+    const lines = ["--- a", "+++ b"];
+    let aPos = 1, bPos = 1, k = 0;
+    while (k < ops.length) {
+      if (!keep[k]) { if (ops[k].kind !== "add") aPos++; if (ops[k].kind !== "del") bPos++; k++; continue; }
+      const aStart = aPos, bStart = bPos;
+      let aLen = 0, bLen = 0;
+      const body = [];
+      while (k < ops.length && keep[k]) {
+        const op = ops[k];
+        if (op.kind === "same") { body.push(" " + op.text); aLen++; bLen++; aPos++; bPos++; }
+        else if (op.kind === "del") { body.push("-" + op.text); aLen++; aPos++; }
+        else { body.push("+" + op.text); bLen++; bPos++; }
+        k++;
+      }
+      lines.push(`@@ -${aStart},${aLen} +${bStart},${bLen} @@`, ...body);
+    }
+    return lines.join("\n");
+  };
+
   const STDLIB = {
     fs: {
       write_text: (p, t) => { MEMFS.set(String(p), String(t)); return new Result(true, null); },
@@ -2442,6 +2580,26 @@ export function run(src, opts = {}) {
         const now = new Date();
         return dtMake(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime(), null);
       },
+    },
+    case: {
+      words: (t) => caseWords(t),
+      snake: (t) => caseWords(t).join("_"),
+      kebab: (t) => caseWords(t).join("-"),
+      constant: (t) => caseWords(t).join("_").toUpperCase(),
+      camel: (t) => caseWords(t).map((w, i) => (i ? caseCap(w) : w)).join(""),
+      pascal: (t) => caseWords(t).map(caseCap).join(""),
+      title: (t) => caseWords(t).map(caseCap).join(" "),
+    },
+    duration: {
+      parse: (t) => durParse(t),
+      format: (ms) => durFormat(ms),
+      parse_iso: (t) => durParseIso(t),
+      format_iso: (ms) => durIso(ms),
+    },
+    diff: {
+      lines: (a, b) => diffOps(a, b).map(diffOpMap),
+      unified: (a, b, context) => diffUnified(a, b, context),
+      equal: (a, b) => String(a === undefined || a === null ? "" : a) === String(b === undefined || b === null ? "" : b),
     },
   };
   const fieldsText = (opts) => {

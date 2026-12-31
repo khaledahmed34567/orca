@@ -187,7 +187,7 @@ sentences.
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `hash`, `rand`, `url`,
-`http`, `log`, `time`, `apex` and `bridge`.
+`case`, `duration`, `diff`, `http`, `log`, `time`, `apex` and `bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -335,6 +335,34 @@ is no environment, so every read is `none` and `env.has` is `false`.
 repeated slashes), `path.basename(p)`, `path.dirname(p)`, `path.extname(p) -> String`
 (`".txt"`, or `""`; `.gitignore` has no extension), `path.stem(p) -> String`,
 `path.is_absolute(p) -> Bool` and `path.split(p) -> List<String>`.
+
+### `std.case`
+
+`case.words(text) -> List<String>` cuts any spelling into lower-case words: runs of
+characters that are not letters or digits separate words, and so does the step from
+`helloWorld` to `HTTPServer`. `case.snake`, `case.kebab` and `case.constant` join those
+words with `_`, `-`, and `_` in capitals; `case.camel`, `case.pascal` and `case.title`
+join them as `helloWorld`, `HelloWorld` and `Hello World`. Letters with no case, Arabic
+among them, come back as they went in.
+
+### `std.duration`
+
+`duration.parse(text) -> Result<Int, String>` reads `1h30m`, `1.5s`, `250ms` or
+`2 days` and answers milliseconds. Units are `ms`, `s`, `m`, `h`, `d` and `w`, with
+their longer names; a number with no unit is an error, and so is anything left over
+after the last unit. `duration.format(ms) -> String` writes milliseconds back short
+(`1h 30m`, `0ms`, `-1s 500ms`), and `duration.parse_iso` / `duration.format_iso` do the
+same in ISO 8601 (`PT1H30M`, `P1DT1H1M1.001S`, `PT0S`).
+
+### `std.diff`
+
+`diff.lines(a, b) -> List<Map>` is the change list between two texts: each row is
+`{kind, text, a_line, b_line}`, `kind` is `same`, `add` or `del`, and a line number the
+row does not have is `none`. `diff.unified(a, b, context = 3) -> String` is the same
+change as a unified diff (`--- a`, `+++ b`, `@@ -1,3 +1,3 @@`), with `context` unchanged
+lines around each change; changes further apart than that get their own hunk, and two
+equal texts answer `""`. `diff.equal(a, b) -> Bool` says whether the texts are the same.
+Lines are split on `\n` alone, so a text ending in a newline has an empty last line.
 
 ### Changed in 1.0
 
