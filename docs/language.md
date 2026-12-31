@@ -187,8 +187,8 @@ sentences.
 
 `List`, `Map`, `Set`, `Stack`, `Queue`, `Deque`, `MinHeap`, `MaxHeap`, `Tree`,
 `Graph`, plus `str`, `math`, `json`, `fs`, `crypto`, `hash`, `rand`, `url`,
-`case`, `duration`, `diff`, `semver`, `glob`, `http`, `log`, `time`, `apex` and
-`bridge`.
+`case`, `duration`, `diff`, `semver`, `glob`, `toml`, `term`, `http`, `log`, `time`,
+`apex` and `bridge`.
 
 **Results.** A standard library call that takes a value opens the `Result` it is given:
 `ok(x)` is read as `x`, and `err(e)` raises `E9003` naming the call. So
@@ -387,6 +387,29 @@ all, `?` is one character that is not `/`, `[abc]` and `[a-z]` are sets, `[!abc]
 opposite of a set, and every other character stands for itself. `glob.is_glob(text) -> Bool`
 says whether the text holds a wildcard, and `glob.filter(pattern, list) -> List` keeps the
 items that match.
+
+### `std.toml`
+
+`toml.parse(text) -> Result<Map, String>` reads TOML into maps and lists: keys and dotted
+keys, `[table]` and `[[array of tables]]`, basic and literal strings in their one-line and
+multi-line forms, integers (with `_`, `0x`, `0o` and `0b`), floats, booleans, arrays,
+inline tables and comments. A date or a time stays a `String`, exactly as it was written.
+A file that does not read answers the line it went wrong on, such as
+`expected a value at line 3`. `toml.is_valid(text) -> Bool` says whether the text reads,
+and `toml.stringify(table) -> String` writes a table back: its plain values first, then one
+section per table and one `[[section]]` per row, ending in a newline.
+
+### `std.term`
+
+`term.style(text, styles) -> String` puts ANSI codes around the text and closes them after
+it; `styles` is one name or a list of names, from `bold`, `dim`, `italic`, `underline`,
+`blink`, `reverse`, `hidden`, `strike`, the colours `black` through `white` and `default`,
+the `bg_` backgrounds, and the `bright_` versions of both. `term.strip(text)` takes the
+codes back out, `term.width(text)` counts the characters that are left, and
+`term.is_styled(text)` says whether there were any. `term.enable(false)` makes
+`term.style` answer the text untouched, which is what a program writing to a file wants,
+and `term.enabled()` says where it stands. A name that is not a style stops with an error
+instead of going quiet.
 
 ### Changed in 1.0
 

@@ -2338,6 +2338,334 @@ export function run(src, opts = {}) {
   };
   const globMatch = (pattern, text) => globRegex(pattern).test(String(text === undefined || text === null ? "" : text));
 
+  /* a Result handed straight to a function opens: the value if it is ok, its
+     message as an error if it is not, so ok(...) never travels as a value */
+  const openResult = (v, what) => {
+    if (v instanceof Result) {
+      if (!v.ok) throw new OrcaError("E9002", `${what}: ${fmt(v.value)}`, 0);
+      return v.value;
+    }
+    return v;
+  };
+
+  /* ---- std.term: colour for a terminal, and a way to switch it off ---- */
+  const TERM_STYLES = {
+    reset: 0, bold: 1, dim: 2, italic: 3, underline: 4, blink: 5, reverse: 7, hidden: 8, strike: 9,
+    black: 30, red: 31, green: 32, yellow: 33, blue: 34, magenta: 35, cyan: 36, white: 37, default: 39,
+    bg_black: 40, bg_red: 41, bg_green: 42, bg_yellow: 43, bg_blue: 44, bg_magenta: 45, bg_cyan: 46, bg_white: 47,
+    bright_black: 90, bright_red: 91, bright_green: 92, bright_yellow: 93, bright_blue: 94,
+    bright_magenta: 95, bright_cyan: 96, bright_white: 97,
+  };
+  let termOn = true;
+  const termStrip = (text) => String(text === undefined || text === null ? "" : text).replace(/\u001b\[[0-9;]*m/g, "");
+  const termStyle = (text, styles) => {
+    const raw = String(text === undefined || text === null ? "" : text);
+    if (styles === undefined || styles === null) return raw;
+    const names = Array.isArray(styles) ? styles : [styles];
+    const codes = [];
+    for (const name of names) {
+      const key = String(name).toLowerCase().replace(/-/g, "_");
+      if (!Object.prototype.hasOwnProperty.call(TERM_STYLES, key)) {
+        throw new OrcaError("E9002", `term.style: unknown style "${name}"`, 0);
+      }
+      codes.push(TERM_STYLES[key]);
+    }
+    if (!termOn || !codes.length) return raw;
+    return `\u001b[${codes.join(";")}m${raw}\u001b[0m`;
+  };
+
+  /* ---- std.toml: the config format, read and written ---- */
+  const TQ3 = '"'.repeat(3), SQ3 = "'".repeat(3);
+  const tomlParse = (text) => {
+    const src = String(text === undefined || text === null ? "" : text);
+    let i = 0;
+    const root = new Map();
+    const lineAt = (at) => {
+      let n = 1;
+      for (let k = 0; k < at && k < src.length; k++) if (src[k] === "\n") n++;
+      return n;
+    };
+    const fail = (msg, at) => {
+      const e = new Error(msg);
+      e.__toml = true;
+      e.at = at === undefined ? i : at;
+      throw e;
+    };
+    const skipSpaces = () => { while (i < src.length && (src[i] === " " || src[i] === "\t")) i++; };
+    const skipComment = () => { if (src[i] === "#") { while (i < src.length && src[i] !== "\n") i++; } };
+    const skipBlank = () => {
+      for (;;) {
+        skipSpaces();
+        skipComment();
+        if (src[i] === "\r" || src[i] === "\n") { i++; continue; }
+        break;
+      }
+    };
+    const readEscape = () => {
+      i++;
+      const c = src[i++];
+      if (c === "b") return "\b";
+      if (c === "t") return "\t";
+      if (c === "n") return "\n";
+      if (c === "f") return "\f";
+      if (c === "r") return "\r";
+      if (c === '"') return '"';
+      if (c === "\\") return "\\";
+      if (c === "u" || c === "U") {
+        const n = c === "u" ? 4 : 8;
+        const hex = src.slice(i, i + n);
+        if (!new RegExp(`^[0-9A-Fa-f]{${n}}$`).test(hex)) fail("bad unicode escape");
+        i += n;
+        return String.fromCodePoint(parseInt(hex, 16));
+      }
+      fail(`unknown escape "\\${c}"`);
+    };
+    const parseBasic = () => {
+      if (src.startsWith(TQ3, i)) {
+        i += 3;
+        if (src[i] === "\r") i++;
+        if (src[i] === "\n") i++;
+        let out = "";
+        while (i < src.length) {
+          if (src.startsWith(TQ3, i)) { i += 3; return out; }
+          if (src[i] === "\\") {
+            let j = i + 1;
+            if (src[j] === "\n" || src[j] === "\r") {
+              while (j < src.length && /[ \t\r\n]/.test(src[j])) j++;
+              i = j;
+              continue;
+            }
+            out += readEscape();
+            continue;
+          }
+          out += src[i++];
+        }
+        fail("unterminated string");
+      }
+      i++;
+      let out = "";
+      while (i < src.length && src[i] !== '"') {
+        if (src[i] === "\n") fail("a string cannot cross a line");
+        if (src[i] === "\\") { out += readEscape(); continue; }
+        out += src[i++];
+      }
+      if (src[i] !== '"') fail("unterminated string");
+      i++;
+      return out;
+    };
+    const parseLiteral = () => {
+      if (src.startsWith(SQ3, i)) {
+        i += 3;
+        if (src[i] === "\r") i++;
+        if (src[i] === "\n") i++;
+        const end = src.indexOf(SQ3, i);
+        if (end < 0) fail("unterminated string");
+        const out = src.slice(i, end);
+        i = end + 3;
+        return out;
+      }
+      i++;
+      const start = i;
+      while (i < src.length && src[i] !== "'") {
+        if (src[i] === "\n") fail("a string cannot cross a line");
+        i++;
+      }
+      if (src[i] !== "'") fail("unterminated string");
+      const out = src.slice(start, i);
+      i++;
+      return out;
+    };
+    const parseKeyPart = () => {
+      if (src[i] === '"') return parseBasic();
+      if (src[i] === "'") return parseLiteral();
+      const start = i;
+      while (i < src.length && /[A-Za-z0-9_-]/.test(src[i])) i++;
+      if (i === start) fail("expected a key");
+      return src.slice(start, i);
+    };
+    const parseKey = () => {
+      const parts = [parseKeyPart()];
+      for (;;) {
+        skipSpaces();
+        if (src[i] === ".") { i++; skipSpaces(); parts.push(parseKeyPart()); }
+        else break;
+      }
+      return parts;
+    };
+    const parseAtom = () => {
+      const rest = src.slice(i);
+      const dt = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?/.exec(rest);
+      if (dt) { i += dt[0].length; return dt[0]; }
+      const tm = /^\d{2}:\d{2}:\d{2}(?:\.\d+)?/.exec(rest);
+      if (tm) { i += tm[0].length; return tm[0]; }
+      const num = /^[+-]?(?:0x[0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0o[0-7](?:_?[0-7])*|0b[01](?:_?[01])*|inf|nan|\d(?:_?\d)*(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?)/.exec(rest);
+      if (!num) fail("expected a value");
+      i += num[0].length;
+      const clean = num[0].replace(/_/g, "");
+      if (/^[+-]?inf$/.test(clean)) return clean[0] === "-" ? -Infinity : Infinity;
+      if (/^[+-]?nan$/.test(clean)) return NaN;
+      if (clean.startsWith("0x")) return parseInt(clean.slice(2), 16);
+      if (clean.startsWith("0o")) return parseInt(clean.slice(2), 8);
+      if (clean.startsWith("0b")) return parseInt(clean.slice(2), 2);
+      return Number(clean);
+    };
+    const parseValue = () => {
+      const c = src[i];
+      if (c === '"') return parseBasic();
+      if (c === "'") return parseLiteral();
+      if (c === "[") return parseArray();
+      if (c === "{") return parseInline();
+      if (src.startsWith("true", i) && !/[A-Za-z0-9_-]/.test(src[i + 4] || " ")) { i += 4; return true; }
+      if (src.startsWith("false", i) && !/[A-Za-z0-9_-]/.test(src[i + 5] || " ")) { i += 5; return false; }
+      return parseAtom();
+    };
+    const parseArray = () => {
+      i++;
+      const out = [];
+      for (;;) {
+        for (;;) {
+          if (src[i] === "#") { while (i < src.length && src[i] !== "\n") i++; continue; }
+          if (i < src.length && /[ \t\r\n]/.test(src[i])) { i++; continue; }
+          break;
+        }
+        if (i >= src.length) fail("unterminated array");
+        if (src[i] === "]") { i++; return out; }
+        out.push(parseValue());
+        while (i < src.length && /[ \t\r\n]/.test(src[i])) i++;
+        if (src[i] === ",") { i++; continue; }
+        if (src[i] === "]") { i++; return out; }
+        fail("expected a comma or ] in an array");
+      }
+    };
+    const parseInline = () => {
+      i++;
+      const out = new Map();
+      for (;;) {
+        for (;;) {
+          if (i < src.length && /[ \t\r\n]/.test(src[i])) { i++; continue; }
+          break;
+        }
+        if (i >= src.length) fail("unterminated inline table");
+        if (src[i] === "}") { i++; return out; }
+        const path = parseKey();
+        skipSpaces();
+        if (src[i] !== "=") fail("expected = after a key");
+        i++;
+        skipSpaces();
+        setPath(out, path, parseValue());
+        while (i < src.length && /[ \t\r\n]/.test(src[i])) i++;
+        if (src[i] === ",") { i++; continue; }
+        if (src[i] === "}") { i++; return out; }
+        fail("expected a comma or } in an inline table");
+      }
+    };
+    function setPath(base, path, value) {
+      let cur = base;
+      for (let k = 0; k < path.length - 1; k++) {
+        const key = path[k];
+        if (!cur.has(key)) cur.set(key, new Map());
+        let next = cur.get(key);
+        if (Array.isArray(next)) next = next[next.length - 1];
+        if (!(next instanceof Map)) fail(`"${key}" is not a table`);
+        cur = next;
+      }
+      const last = path[path.length - 1];
+      if (cur.has(last)) fail(`"${last}" is already set`);
+      cur.set(last, value);
+    }
+    function tableAt(base, path, isArray) {
+      let cur = base;
+      for (let k = 0; k < path.length; k++) {
+        const key = path[k];
+        const last = k === path.length - 1;
+        if (last && isArray) {
+          if (!cur.has(key)) cur.set(key, []);
+          const arr = cur.get(key);
+          if (!Array.isArray(arr)) fail(`"${key}" is not an array of tables`);
+          const fresh = new Map();
+          arr.push(fresh);
+          return fresh;
+        }
+        if (!cur.has(key)) cur.set(key, new Map());
+        let next = cur.get(key);
+        if (Array.isArray(next)) {
+          if (!next.length) fail(`"${key}" is an empty array of tables`);
+          next = next[next.length - 1];
+        }
+        if (!(next instanceof Map)) fail(`"${key}" is not a table`);
+        cur = next;
+      }
+      return cur;
+    }
+    let table = root;
+    try {
+      for (;;) {
+        skipBlank();
+        if (i >= src.length) break;
+        if (src[i] === "[") {
+          const isArray = src[i + 1] === "[";
+          i += isArray ? 2 : 1;
+          skipSpaces();
+          const path = parseKey();
+          skipSpaces();
+          const close = isArray ? "]]" : "]";
+          if (!src.startsWith(close, i)) fail(`expected ${close}`);
+          i += close.length;
+          skipSpaces();
+          skipComment();
+          if (i < src.length && src[i] !== "\n" && src[i] !== "\r") fail("unexpected text after a table header");
+          table = tableAt(root, path, isArray);
+          continue;
+        }
+        const path = parseKey();
+        skipSpaces();
+        if (src[i] !== "=") fail("expected = after a key");
+        i++;
+        skipSpaces();
+        const value = parseValue();
+        skipSpaces();
+        skipComment();
+        if (i < src.length && src[i] !== "\n" && src[i] !== "\r") fail("unexpected text after a value");
+        setPath(table, path, value);
+      }
+      return new Result(true, root);
+    } catch (e) {
+      if (e && e.__toml) return new Result(false, `${e.message} at line ${lineAt(e.at)}`);
+      throw e;
+    }
+  };
+  const tomlKeyText = (k) => (/^[A-Za-z0-9_-]+$/.test(String(k)) ? String(k) : JSON.stringify(String(k)));
+  const tomlValueText = (v) => {
+    if (v instanceof Map) return "{ " + [...v.entries()].map(([k, x]) => `${tomlKeyText(k)} = ${tomlValueText(x)}`).join(", ") + " }";
+    if (Array.isArray(v)) return "[" + v.map(tomlValueText).join(", ") + "]";
+    if (typeof v === "string") return JSON.stringify(v);
+    if (typeof v === "boolean") return v ? "true" : "false";
+    if (v instanceof Fl) return String(v.v);
+    if (typeof v === "number") return Number.isFinite(v) ? String(v) : (Number.isNaN(v) ? "nan" : (v < 0 ? "-inf" : "inf"));
+    return JSON.stringify(fmt(v));
+  };
+  const tomlWrite = (table, path) => {
+    const flat = [];
+    const deep = [];
+    for (const [k, v] of table) {
+      if (v instanceof Map) { deep.push([k, v]); continue; }
+      if (Array.isArray(v) && v.length && v.every((x) => x instanceof Map)) { deep.push([k, v]); continue; }
+      flat.push(`${tomlKeyText(k)} = ${tomlValueText(v)}`);
+    }
+    let out = flat.join("\n");
+    for (const [k, v] of deep) {
+      const here = [...path, k];
+      const header = here.map(tomlKeyText).join(".");
+      const bodies = Array.isArray(v)
+        ? v.map((t) => [`[[${header}]]`, tomlWrite(t, here)])
+        : [[`[${header}]`, tomlWrite(v, here)]];
+      for (const [head, body] of bodies) {
+        out += (out ? "\n\n" : "") + head + (body ? "\n" + body : "");
+      }
+    }
+    return out;
+  };
+
   const STDLIB = {
     fs: {
       write_text: (p, t) => { MEMFS.set(String(p), String(t)); return new Result(true, null); },
@@ -2755,9 +3083,9 @@ export function run(src, opts = {}) {
     },
     duration: {
       parse: (t) => durParse(t),
-      format: (ms) => durFormat(ms),
+      format: (ms) => durFormat(openResult(ms, "duration.format")),
       parse_iso: (t) => durParseIso(t),
-      format_iso: (ms) => durIso(ms),
+      format_iso: (ms) => durIso(openResult(ms, "duration.format_iso")),
     },
     diff: {
       lines: (a, b) => diffOps(a, b).map(diffOpMap),
@@ -2791,6 +3119,24 @@ export function run(src, opts = {}) {
       match: (pattern, text) => globMatch(pattern, text),
       is_glob: (text) => /[*?\[]/.test(String(text === undefined || text === null ? "" : text)),
       filter: (pattern, list) => (Array.isArray(list) ? list.filter((x) => globMatch(pattern, x)) : []),
+    },
+    term: {
+      style: (text, styles) => termStyle(text, styles),
+      strip: (text) => termStrip(text),
+      width: (text) => [...termStrip(text)].length,
+      is_styled: (text) => termStrip(text) !== String(text === undefined || text === null ? "" : text),
+      enable: (on) => { termOn = on === undefined || on === null ? true : Boolean(on); return termOn; },
+      enabled: () => termOn,
+    },
+    toml: {
+      parse: (t) => tomlParse(t),
+      is_valid: (t) => tomlParse(t).ok,
+      stringify: (input) => {
+        const table = openResult(input, "toml.stringify");
+        if (!(table instanceof Map)) throw new OrcaError("E9002", "toml.stringify wants a table", 0);
+        const body = tomlWrite(table, []);
+        return body ? body + "\n" : "";
+      },
     },
   };
   const fieldsText = (opts) => {
