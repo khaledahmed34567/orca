@@ -1,4 +1,10 @@
+<p align="center">
+  <img src="poster.png" alt="Orca" width="100%">
+</p>
+
 # Orca
+
+<p align="center"><a href="https://orca.tabshark.cv"><b>orca.tabshark.cv</b></a></p>
 
 Orca is a programming language that starts easy and stays powerful. The first
 program is one line; the same language carries structs, traits, generics,
